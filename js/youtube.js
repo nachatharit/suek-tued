@@ -61,6 +61,7 @@ export class YouTubeSource {
   }
   anchor(p) { this.clock = { p, t: now() }; }
   pos() {
+    if (this.prime) return 0; // ยังไม่เริ่มเพลง (เวลาที่เดินอยู่อาจเป็นของโฆษณา)
     if (this.playing) return Math.max(0, this.clock.p + this.rate * (now() - this.clock.t));
     if (this.hold && now() < this.hold.until) return this.hold.p;
     return this.player?.getCurrentTime?.() ?? 0;
@@ -80,8 +81,15 @@ export class YouTubeSource {
   setRate(r) { if (Math.abs(r - this.rate) < 1e-5) return; this.anchor(this.pos()); this.rate = r; }
   setVolume(v) { const n = Math.round(v * 100); if (n !== this.vol && this.player?.setVolume) { this.vol = n; this.player.setVolume(n); } }
   send(r) { r = Math.max(0.25, Math.min(2, Math.round(r / STEP) * STEP)); r = +r.toFixed(2); if (r !== this.sent) { this.sent = r; this.player.setPlaybackRate(r); } }
+  // โฆษณาก่อนเพลง: ตัวเล่นบอกว่ายังไม่เริ่ม (-1) แต่เวลาเดิน ต้องเปิดจอให้เห็นและกดข้ามได้
+  watchAd() {
+    const on = this.prime && this.player?.getPlayerState?.() === -1 && this.player.getCurrentTime() > 0.2;
+    this.adAt = on ? this.adAt || now() : 0;
+    const ad = on && now() - this.adAt > 0.5; if (ad !== !!this.ad) { this.ad = ad; this.on.change(); }
+  }
   // เรียกทุก ~40ms: เทียบตำแหน่งจริงกับนาฬิกา แล้วสลับความเร็วสองขั้นที่ติดกันให้ค่าเฉลี่ยตรงเป้า
   tick() {
+    this.watchAd();
     if (!this.playing || this.braking || now() < this.settle) return;
     const e = this.err = this.pos() - this.player.getCurrentTime();
     if (this.learn) { this.learn = false; if (Math.abs(e) < 0.4) this.lag = Math.max(0, Math.min(0.6, this.lag + e * 0.5)); }

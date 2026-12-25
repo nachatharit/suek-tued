@@ -106,7 +106,7 @@ function paint(d) {
   u.title.textContent = t?.title ?? 'ยังไม่มีเพลง'; u.by.textContent = t ? t.author || ' ' : 'ลากเพลง ลิงก์ YouTube หรือไฟล์มาวางตรงนี้';
   root.classList.toggle('yt', yt); root.classList.toggle('file', d.kind === 'file'); root.classList.toggle('playing', d.playing);
   u.art.style.backgroundImage = t?.thumb ? `url("${t.thumb}")` : '';
-  u.msg.textContent = d.status === 'loading' ? (yt ? 'กำลังโหลดจาก YouTube…' : 'กำลังเปิดเพลง…') : d.status === 'error' ? d.error : d.status === 'empty' ? 'จอเด็ค' + NAME[d.id] : '';
+  u.msg.textContent = d.status === 'loading' ? (d.src.ad ? '' : yt ? 'กำลังโหลดจาก YouTube…' : 'กำลังเปิดเพลง…') : d.status === 'error' ? d.error : d.status === 'empty' ? 'จอเด็ค' + NAME[d.id] : '';
   u.play.setAttribute('aria-label', d.playing ? 'หยุด' : 'เล่น'); on(u.play, d.playing); on(u.sync, d.synced); on(u.q, d.quantize); on(u.auto, ear?.force === d);
   [...u.pads.children].forEach((b, i) => { b.classList.toggle('set', d.cues[i] != null); b.lastChild.textContent = d.cues[i] == null ? '' : mmss(d.cues[i]); b.setAttribute('aria-label', `ฮอตคิว ${i + 1}${d.cues[i] == null ? ' ว่าง' : ''}`); });
   [...u.loops.children].forEach((b) => on(b, d.loop.on && +b.value === d.loop.beats));
