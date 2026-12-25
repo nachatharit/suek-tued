@@ -1,0 +1,188 @@
+import { ctx, Channel, outLatency } from './engine.js';
+import { YouTubeSource } from './youtube.js';
+import { fitTaps } from './analyze.js';
+import { meta } from './store.js';
+
+const worker = new Worker(new URL('./analyze-worker.js', import.meta.url), { type: 'module' });
+const jobs = new Map(); let job = 0;
+worker.onmessage = ({ data }) => { jobs.get(data.id)?.(data); jobs.delete(data.id); };
+export const runJob = (m) => new Promise((ok) => { jobs.set(++job, ok); worker.postMessage({ id: job, ...m }, [m.x.buffer]); });
+const workletReady = ctx.audioWorklet.addModule(new URL('./deck-processor.js', import.meta.url));
+
+class FileSource {
+  kind = 'file';
+  constructor(out, on) { this.out = out; this.on = on; this.st = { p: 0, r: 0, t: 0 }; this.playing = false; this.n = 0; }
+  async load(track) {
+    await workletReady;
+    if (!this.node) {
+      this.node = new AudioWorkletNode(ctx, 'deck', { numberOfInputs: 0, outputChannelCount: [2] });
+      this.node.connect(this.out);
+      this.node.port.onmessage = ({ data }) => {
+        if (data.n !== this.n) return; // รายงานเก่าก่อนคำสั่งล่าสุด
+        if (data.ended) { this.playing = false; this.on.ended(); return; }
+        const was = this.playing; this.st = data; this.playing = data.on; if (was !== data.on) this.on.change();
+      };
+    }
+    const buf = track.render ? (track.buffer ??= await track.render()) : await ctx.decodeAudioData(await track.file.arrayBuffer());
+    const ch = [...Array(Math.min(2, buf.numberOfChannels)).keys()].map((c) => buf.getChannelData(c).slice());
+    let info = null;
+    if (!track.peaks) {
+      const mono = ch[0].slice(); if (ch[1]) for (let i = 0; i < mono.length; i++) mono[i] = (mono[i] + ch[1][i]) / 2;
+      info = runJob({ x: mono, sr: buf.sampleRate });
+    }
+    this.duration = buf.duration; this.st = { p: 0, r: 0, t: ctx.currentTime }; this.playing = false;
+    this.send({ t: 'load', ch }, ch.map((c) => c.buffer));
+    return info;
+  }
+  send(m, transfer = []) { this.node?.port.postMessage({ ...m, n: ++this.n }, transfer); }
+  unload() { this.play(false); }
+  raw() { const s = this.st; return Math.max(0, s.p + s.r * Math.min(0.1, Math.max(0, ctx.currentTime - s.t))); }
+  pos() { return Math.max(0, this.raw() - (this.playing ? this.st.r * outLatency() : 0)); }
+  play(on) { if (on) ctx.resume(); this.playing = on; this.send({ t: 'play', on }); }
+  seek(p) { this.st = { ...this.st, p, t: ctx.currentTime }; this.send({ t: 'seek', pos: p }); }
+  shift(d) { this.st.p += d; this.send({ t: 'shift', d }); }
+  setRate(v) { if (Math.abs(v - (this.rate ?? 0)) > 1e-6) { this.rate = v; this.send({ t: 'tempo', v }); } }
+  setVolume() {}
+  tick() {}
+}
+
+export class Deck extends EventTarget {
+  constructor(id, videoHost) {
+    super();
+    this.id = id; this.channel = new Channel(); this.track = null; this.src = null; this.status = 'empty';
+    this.cues = Array(8).fill(null); this.cue = 0; this.loop = { on: false, in: 0, out: 0, beats: 0 };
+    this.tempo = 1; this.range = 0.08; this.bpm = 0; this.offset = 0; this.synced = false; this.phase = 0; this.quantize = true;
+    this.trim = 1; this.level = 1; this.xf = 1; this.fx = { name: 'echo', wet: 0.5, beats: 0.5, on: false }; this.fade = 1; this.taps = [];
+    const on = {
+      change: () => this.emit(), ended: () => { this.emit(); this.dispatchEvent(new Event('ended')); },
+      ready: (d) => { Object.assign(this.track, { title: d.title || this.track.title, author: d.author || this.track.author, dur: d.dur }); this.status = 'ready'; this.emit(); this.dispatchEvent(new Event('ready')); },
+      error: (msg) => { this.fail(msg); },
+    };
+    this.yt = new YouTubeSource(videoHost, on); this.file = new FileSource(this.channel.trim, on);
+  }
+  emit() { this.dispatchEvent(new Event('change')); }
+  fail(msg) { this.status = 'error'; this.error = msg; if (this.track) this.track.error = msg; this.emit(); this.dispatchEvent(new Event('fail')); }
+  get playing() { return !!this.src?.playing; }
+  get kind() { return this.src?.kind; }
+  get beat() { return this.bpm ? 60 / this.bpm : 0; }
+  get duration() { return this.src?.duration || this.track?.dur || 0; }
+  pos() { return this.src?.pos() ?? 0; }
+  raw() { return this.src?.raw() ?? 0; }
+  beatAt(p = this.pos()) { return this.bpm ? (p - this.offset) / this.beat : 0; }
+
+  async load(track) {
+    const token = (this.token = {});
+    this.src?.unload();
+    Object.assign(this, { track, status: 'loading', error: '', cue: 0, taps: [], synced: false, phase: 0, tempo: 1, fade: 1, hint: '' });
+    this.loop = { on: false, in: 0, out: 0, beats: 0 }; this.fx.on = false; this.applyFx();
+    const m = meta.get(track.key); this.bpm = m.bpm ?? 0; this.offset = m.offset ?? 0; this.cues = m.cues ?? Array(8).fill(null);
+    this.src = track.id ? this.yt : this.file; delete track.error; this.emit();
+    try {
+      if (track.id) { await this.yt.load(track.id); this.yt.setRate(1); return; }
+      const pending = await this.file.load(track); if (this.token !== token) return;
+      this.file.rate = null; this.file.setRate(1); track.dur = this.file.duration;
+      this.status = 'ready'; this.emit(); this.dispatchEvent(new Event('ready'));
+      const info = await pending; if (!info) return;
+      track.peaks = info.peaks;
+      if (info.tempo && !meta.get(track.key).bpm) {
+        const grid = { bpm: info.tempo.bpm, offset: info.tempo.offset }; meta.set(track.key, grid);
+        if (this.token === token) Object.assign(this, grid);
+      }
+      if (this.token === token) this.emit();
+    } catch (e) {
+      if (this.token === token) this.fail(track.id ? e.message : 'เปิดไฟล์นี้ไม่ได้ ลองไฟล์ MP3, WAV, M4A หรือ OGG');
+    }
+  }
+  play(on = !this.playing) {
+    if (!this.src || this.status === 'error') return;
+    this.fade = 1; this.braking = null; this.yt.braking = false; this.aligned = 0; this.src.play(on); this.emit();
+  }
+  seek(t) { if (this.src) this.src.seek(Math.max(0, Math.min(t, this.duration - 0.05))); }
+  // กระโดดแบบไม่หลุดจังหวะ: ปัดระยะทางให้เป็นจำนวนบีตเต็ม
+  leap(t) {
+    if (this.playing && this.quantize && this.bpm) { const p = this.src.raw(), d = t - p; t = p + Math.round(d / this.beat) * this.beat; if (t < 0) t += this.beat; }
+    this.seek(t);
+  }
+  snap(t) { return this.quantize && this.bpm ? Math.max(0, this.offset + Math.round((t - this.offset) / this.beat) * this.beat) : t; }
+  cueDown() {
+    if (!this.src) return;
+    if (this.playing) { this.src.play(false); this.seek(this.cue); this.emit(); return; }
+    if (Math.abs(this.pos() - this.cue) > 0.03) { this.cue = this.snap(this.pos()); this.seek(this.cue); this.emit(); return; }
+    this.preview = true; this.src.play(true); this.emit();
+  }
+  cueUp() { if (!this.preview) return; this.preview = false; this.src.play(false); this.seek(this.cue); this.emit(); }
+  hot(i, del) {
+    if (!this.src) return;
+    if (del) this.cues[i] = null; else if (this.cues[i] == null) this.cues[i] = this.snap(this.pos()); else { this.leap(this.cues[i]); return; }
+    this.save(); this.emit();
+  }
+  jump(beats) { this.seek(this.src?.raw() + beats * (this.beat || 0.5)); }
+  setLoop(beats) {
+    if (!this.src || !this.bpm) return false;
+    const L = this.loop;
+    if (L.on && L.beats === beats) L.on = false;
+    else {
+      const start = L.on ? L.in : (() => { const g = Math.min(beats, 1) * this.beat; return this.offset + Math.floor((this.src.raw() - this.offset) / g + 0.02) * g; })();
+      this.loop = { on: true, in: Math.max(0, start), out: Math.max(0, start) + beats * this.beat, beats };
+    }
+    this.pushLoop(); this.emit(); return true;
+  }
+  pushLoop() {
+    this.file.send({ t: 'loop', on: this.loop.on, in: this.loop.in, out: this.loop.out });
+    if (this.loop.on && this.playing && this.src.raw() > this.loop.out) this.seek(this.loop.in + ((this.src.raw() - this.loop.in) % (this.loop.out - this.loop.in)));
+  }
+  setTempo(v) { this.tempo = v; }
+  tap() {
+    if (!this.playing) return false;
+    const p = this.pos(); if (this.taps.length && p <= this.taps.at(-1)) this.taps = [];
+    this.taps.push(p);
+    const f = fitTaps(this.taps); if (f) this.setGrid(f.bpm, f.offset);
+    this.emit(); return true;
+  }
+  setGrid(bpm, offset = this.offset) { this.bpm = bpm; this.offset = bpm ? offset : 0; this.phase = 0; this.save(); this.applyFx(); this.emit(); }
+  save() { if (this.track) meta.set(this.track.key, { bpm: this.bpm, offset: this.offset, cues: this.cues }); }
+  nudge(dir) { if (this.synced && this.beat) this.phase += dir * 0.01 / this.beat; else this.src?.shift(dir * 0.01); }
+
+  brake() { if (!this.playing) return; if (this.kind === 'file') this.file.send({ t: 'brake' }); else { this.braking = { t: performance.now(), rate: this.tempo }; this.yt.braking = true; } }
+  spin() { if (this.playing && this.kind === 'file') this.file.send({ t: 'spin' }); }
+  applyFx() {
+    const { name, wet, beats, on } = this.fx, sec = beats * (this.beat || 0.5);
+    const file = this.src?.kind === 'file';
+    this.channel.setFx(on && name !== 'gate' ? name : '', wet, sec / this.tempo);
+    this.file.send({ t: 'gate', v: { on: on && name === 'gate' && file, period: sec, offset: this.offset, depth: wet } });
+  }
+  tick() {
+    const s = this.src; if (!s) return;
+    if (this.loop.on && this.kind === 'yt' && this.playing) { const p = s.pos(); if (p >= this.loop.out && p < this.loop.out + 0.5) s.seek(this.loop.in + (p - this.loop.out)); }
+    if (this.braking) {
+      const k = (performance.now() - this.braking.t) / 900; this.fade = Math.max(0, 1 - k); s.send(this.braking.rate * (1 - k * 0.8));
+      if (k >= 1) { this.braking = null; s.play(false); setTimeout(() => { s.braking = false; this.fade = 1; }, 300); }
+    }
+    s.tick();
+    let v = this.trim * this.level * this.xf;
+    this.channel.setLevel(this.level * this.xf); this.channel.setTrim(this.trim);
+    if (this.kind === 'yt') {
+      if (this.fx.on && this.fx.name === 'gate' && this.playing) { const x = this.beatAt() / this.fx.beats; if (x - Math.floor(x) >= 0.5) v *= 1 - this.fx.wet; }
+      s.setVolume(Math.min(1, v * this.fade * this.masterVol));
+    }
+  }
+}
+
+// ล็อก s ให้ตรงบีตของ m เรียกทุก tick
+export function syncTo(s, m) {
+  if (!s.synced || !s.bpm || !m?.bpm) return;
+  const target = m.bpm * m.tempo;
+  const mult = [0.5, 1, 2].reduce((a, b) => (Math.abs(Math.log(target * b / s.bpm)) < Math.abs(Math.log(target * a / s.bpm)) ? b : a));
+  const tempo = target * mult / s.bpm;
+  if (Math.abs(tempo - s.tempo) > 1e-5) { s.tempo = tempo; s.applyFx(); }
+  let rate = tempo; s.drift = null;
+  if (m.playing && s.playing && !s.scratching) {
+    s.aligned ||= performance.now();
+    let e = m.beatAt() * mult - s.beatAt() + s.phase; e -= Math.round(e); const sec = e * s.beat; s.drift = sec;
+    if (performance.now() - s.aligned > (s.kind === 'yt' ? 500 : 60)) {
+      if (s.kind === 'file') { if (Math.abs(sec) > 0.06) s.src.seek(s.src.raw() + sec); else if (Math.abs(sec) > 0.002) rate *= 1 + Math.max(-0.02, Math.min(0.02, sec * 1.5)); }
+      else if (Math.abs(sec) > 0.18) { s.src.seek(s.pos() + sec); s.aligned = performance.now(); } else if (Math.abs(sec) > 0.002) s.src.shift(sec);
+    }
+  }
+  s.src.setRate(rate);
+}
