@@ -23,7 +23,7 @@ select,input[type=number],input[type=text],input[type=password]{background:var(-
 .bulbs{flex:1;display:grid;grid-template-columns:repeat(16,1fr);gap:6px;align-items:center}
 .bulbs i{height:5px;border-radius:5px;background:#26272b}.bulbs i:nth-child(4n+1){height:10px}
 .bulbs .lit{background:#173f7d}.bulbs .now{background:var(--led2);box-shadow:0 0 10px var(--led)}
-.auto{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.auto,.auto span{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.auto span{flex-wrap:nowrap}
 
 /* จอเหนือเครื่อง */
 .desk{display:grid;grid-template-columns:clamp(220px,22vw,330px) minmax(0,1fr) clamp(220px,22vw,330px);gap:10px;padding:6px 16px 10px;background:var(--ink)}

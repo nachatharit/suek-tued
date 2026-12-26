@@ -268,6 +268,7 @@ buildMixer(); buildDrums(); applyX(); drawLib(); paint(decks.A); paint(decks.B);
 const bulbs = Array.from({ length: 16 }, () => h('i')); $('#bulbs').append(...bulbs);
 $('#mix').addEventListener('click', () => auto.mix());
 $('#mixSecs').addEventListener('change', (e) => { auto.secs = +e.target.value; });
+$('#each').addEventListener('change', (e) => { auto.each = +e.target.value || Infinity; });
 $('#autoDj').addEventListener('click', (e) => { auto.toggle(!auto.on); on(e.currentTarget, auto.on); });
 $('#help').addEventListener('click', () => $('#keys').showModal());
 

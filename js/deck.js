@@ -73,7 +73,7 @@ export class Deck extends EventTarget {
   async load(track) {
     const token = (this.token = {});
     this.src?.unload();
-    Object.assign(this, { track, status: 'loading', error: '', cue: 0, taps: [], synced: false, phase: 0, tempo: 1, fade: 1, hint: '' });
+    Object.assign(this, { track, status: 'loading', error: '', cue: 0, taps: [], synced: false, phase: 0, tempo: 1, fade: 1, hint: '', heard: 0 });
     this.loop = { on: false, in: 0, out: 0, beats: 0 }; this.slip = null; this.fx.on = false; this.applyFx();
     const m = meta.get(track.key); this.bpm = m.bpm ?? 0; this.offset = m.offset ?? 0; this.cues = m.cues ?? Array(8).fill(null);
     this.src = track.id ? this.yt : this.file; delete track.error; this.emit();
