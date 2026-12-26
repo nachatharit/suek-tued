@@ -13,10 +13,11 @@ const band = (arr, i, n) => { let m = 0; for (let k = i; k < i + n; k++) if (arr
 export function zoom(cv, d, up) {
   const [g, w, h] = fit(cv), pps = Math.max(70, w / 11), c = TINT[d.id];
   g.fillStyle = '#0d0b0e'; g.fillRect(0, 0, w, h);
+  const hint = d.src?.ad ? 'โฆษณาจาก YouTube กำลังเล่น จบแล้วเพลงพร้อมทันที กดข้ามในจอวิดีโอได้' : d.hint;
+  const say = (text) => { g.font = '500 14px Kanit, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = '#0d0b0e'; g.fillRect(8, h / 2 - 14, g.measureText(text).width + 16, 28); g.fillStyle = '#fff'; g.fillText(text, 16, h / 2); };
   if (d.track && d.duration) {
     const pos = d.pos(), X = (t) => w / 2 + (t - pos) / d.tempo * pps, t0 = pos - w / 2 / pps * d.tempo, t1 = pos + w / 2 / pps * d.tempo;
     if (d.loop.on) { g.fillStyle = 'rgba(255,198,26,.24)'; g.fillRect(X(d.loop.in), 0, X(d.loop.out) - X(d.loop.in), h); }
-    const hint = d.src?.ad ? 'โฆษณาจาก YouTube กำลังเล่น จบแล้วเพลงพร้อมทันที กดข้ามในจอวิดีโอได้' : d.hint;
     const pk = d.kind === 'file' && d.track.peaks, base = up ? h : 0, dir = up ? -1 : 1;
     if (pk) {
       const n = 2, per = n / PEAK_RATE, bw = Math.max(1, per / d.tempo * pps - 0.35);
@@ -33,10 +34,10 @@ export function zoom(cv, d, up) {
         if (!pk) { g.fillStyle = b % 2 ? c[0] : c[1]; g.globalAlpha = bar ? 1 : 0.5; const bh = bar ? h * 0.62 : h * 0.34; g.fillRect(x, up ? h - bh : 0, d.beat / d.tempo * pps * 0.55, bh); g.globalAlpha = 1; }
         g.fillStyle = bar ? '#fff' : 'rgba(255,255,255,.4)'; const tk = bar ? 14 : 6; g.fillRect(x - 0.5, up === !!pk ? 0 : h - tk, bar ? 2 : 1, tk);
       }
-    } else if (!pk) { g.fillStyle = '#fff'; g.font = '500 14px Kanit, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(hint || (d.kind === 'file' ? 'กำลังหา BPM…' : 'ยังไม่รู้จังหวะ กด AUTO ให้เว็บฟังหา BPM เอง หรือเคาะ TAP 8 ครั้งขึ้นไป'), 16, h / 2); }
-    if (d.bpm && hint) { g.font = '500 14px Kanit, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = '#0d0b0e'; g.fillRect(8, h / 2 - 14, g.measureText(hint).width + 16, 28); g.fillStyle = '#fff'; g.fillText(hint, 16, h / 2); }
+    } else if (!pk) say(hint || (d.kind === 'file' ? 'กำลังหา BPM…' : 'ยังไม่รู้จังหวะ กด AUTO ให้เว็บฟังหา BPM เอง หรือเคาะ TAP 8 ครั้งขึ้นไป'));
+    if (d.bpm && hint) say(hint);
     d.cues.forEach((t, i) => { if (t != null && t > t0 && t < t1) flag(g, X(t), up ? 0 : h - 16, i + 1, h); });
-  }
+  } else if (hint) say(hint); // เพลงใหม่ที่ยังไม่รู้ความยาว โฆษณาขึ้นก่อนเสมอ
   g.fillStyle = GOLD; g.fillRect(w / 2 - 1, 0, 2, h);
 }
 function flag(g, x, y, n, h) { g.fillStyle = '#fff'; g.fillRect(x, 0, 1.5, h); g.fillRect(x, y, 15, 16); g.fillStyle = '#0d0b0e'; g.font = FONT; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(n, x + 7.5, y + 9); }
