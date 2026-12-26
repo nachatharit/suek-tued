@@ -1,5 +1,6 @@
 import { PEAK_RATE } from './analyze.js';
-const TINT = { A: ['#e0182f', '#ff7d6b', '#ffffff'], B: ['#2456ff', '#7fb0ff', '#ffffff'] }, GOLD = '#ffc61a';
+const TINT = { A: ['#ff4d17', '#ffb26b', '#ffffff'], B: ['#1f6bff', '#86c0ff', '#ffffff'] }, HEAD = '#ffffff';
+const PAD = ['#ff4b40', '#ff8f3f', '#2f9bff', '#ffc93d', '#3ddc6e', '#c77dff', '#22d3e0', '#8f7bff'];
 const FONT = '600 12px Kanit, sans-serif';
 
 export function fit(cv) {
@@ -14,7 +15,7 @@ export function zoom(cv, d, up) {
   const [g, w, h] = fit(cv), pps = Math.max(70, w / 11), c = TINT[d.id];
   g.fillStyle = '#0d0b0e'; g.fillRect(0, 0, w, h);
   const hint = d.src?.ad ? 'โฆษณาจาก YouTube กำลังเล่น จบแล้วเพลงพร้อมทันที กดข้ามในจอวิดีโอได้' : d.hint;
-  const say = (text) => { g.font = '500 14px Kanit, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = '#0d0b0e'; g.fillRect(8, h / 2 - 14, g.measureText(text).width + 16, 28); g.fillStyle = '#fff'; g.fillText(text, 16, h / 2); };
+  let said = false; const say = (text) => { said = true; g.font = '500 14px Kanit, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = '#0d0b0e'; g.fillRect(8, h / 2 - 14, g.measureText(text).width + 16, 28); g.fillStyle = '#fff'; g.fillText(text, 16, h / 2); };
   if (d.track && d.duration) {
     const pos = d.pos(), X = (t) => w / 2 + (t - pos) / d.tempo * pps, t0 = pos - w / 2 / pps * d.tempo, t1 = pos + w / 2 / pps * d.tempo;
     if (d.loop.on) { g.fillStyle = 'rgba(255,198,26,.24)'; g.fillRect(X(d.loop.in), 0, X(d.loop.out) - X(d.loop.in), h); }
@@ -38,9 +39,9 @@ export function zoom(cv, d, up) {
     if (d.bpm && hint) say(hint);
     d.cues.forEach((t, i) => { if (t != null && t > t0 && t < t1) flag(g, X(t), up ? 0 : h - 16, i + 1, h); });
   } else if (hint) say(hint); // เพลงใหม่ที่ยังไม่รู้ความยาว โฆษณาขึ้นก่อนเสมอ
-  g.fillStyle = GOLD; g.fillRect(w / 2 - 1, 0, 2, h);
+  if (!said) { g.fillStyle = HEAD; g.fillRect(w / 2 - 1, 0, 2, h); }
 }
-function flag(g, x, y, n, h) { g.fillStyle = '#fff'; g.fillRect(x, 0, 1.5, h); g.fillRect(x, y, 15, 16); g.fillStyle = '#0d0b0e'; g.font = FONT; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(n, x + 7.5, y + 9); }
+function flag(g, x, y, n, h) { g.fillStyle = PAD[n - 1]; g.fillRect(x, 0, 1.5, h); g.fillRect(x, y, 15, 16); g.fillStyle = '#0d0b0e'; g.font = FONT; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(n, x + 7.5, y + 9); }
 
 export function overview(cv, d) {
   const [g, w, h] = fit(cv), c = TINT[d.id], pk = d.kind === 'file' && d.track?.peaks, dur = d.duration;
@@ -55,7 +56,7 @@ export function overview(cv, d) {
   else { g.fillStyle = c[1]; g.fillRect(0, h - 10, x, 10); g.fillStyle = 'rgba(255,255,255,.35)'; for (let m = 60; m < dur; m += 60) g.fillRect(m / dur * w, h - 14, 1, 14); }
   if (d.loop.on) { g.fillStyle = 'rgba(255,198,26,.55)'; g.fillRect(d.loop.in / dur * w, 0, Math.max(2, (d.loop.out - d.loop.in) / dur * w), h); }
   d.cues.forEach((t, i) => { if (t != null) flag(g, t / dur * w, 0, i + 1, h); });
-  g.fillStyle = GOLD; g.fillRect(x - 1, 0, 3, h);
+  g.fillStyle = HEAD; g.fillRect(x - 1, 0, 2, h);
 }
 
 // จอของเด็คตอนเล่นไฟล์: แท่งความถี่
@@ -64,6 +65,6 @@ export function spectrum(cv, d) {
   g.fillStyle = '#0d0b0e'; g.fillRect(0, 0, w, h); const n = 24, bw = w / n;
   for (let i = 0; i < n; i++) {
     const a = Math.floor(1 + 340 * (i / n) ** 2.1), b = Math.max(a + 1, Math.floor(1 + 340 * ((i + 1) / n) ** 2.1)); let m = 0; for (let k = a; k < b; k++) m = Math.max(m, buf[k]);
-    const seg = Math.round(m / 255 * 14); for (let s = 0; s < 14; s++) { g.fillStyle = s < seg ? (s > 11 ? GOLD : TINT[d.id][s > 7 ? 1 : 0]) : '#1d191f'; g.fillRect(i * bw + 1.5, h - (s + 1) * (h / 14) + 1.5, bw - 3, h / 14 - 3); }
+    const seg = Math.round(m / 255 * 14); for (let s = 0; s < 14; s++) { g.fillStyle = s < seg ? (s > 11 ? '#ff3b30' : TINT[d.id][s > 7 ? 1 : 0]) : '#1d191f'; g.fillRect(i * bw + 1.5, h - (s + 1) * (h / 14) + 1.5, bw - 3, h / 14 - 3); }
   }
 }

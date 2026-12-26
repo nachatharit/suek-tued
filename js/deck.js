@@ -74,7 +74,7 @@ export class Deck extends EventTarget {
     const token = (this.token = {});
     this.src?.unload();
     Object.assign(this, { track, status: 'loading', error: '', cue: 0, taps: [], synced: false, phase: 0, tempo: 1, fade: 1, hint: '' });
-    this.loop = { on: false, in: 0, out: 0, beats: 0 }; this.fx.on = false; this.applyFx();
+    this.loop = { on: false, in: 0, out: 0, beats: 0 }; this.slip = null; this.fx.on = false; this.applyFx();
     const m = meta.get(track.key); this.bpm = m.bpm ?? 0; this.offset = m.offset ?? 0; this.cues = m.cues ?? Array(8).fill(null);
     this.src = track.id ? this.yt : this.file; delete track.error; this.emit();
     try {
@@ -126,6 +126,15 @@ export class Deck extends EventTarget {
       this.loop = { on: true, in: Math.max(0, start), out: Math.max(0, start) + beats * this.beat, beats };
     }
     this.pushLoop(); this.emit(); return true;
+  }
+  // รัวลูปสั้น ปล่อยแล้วไปต่อตรงที่เพลงควรจะอยู่ถ้าไม่ได้รัว
+  roll(beats) {
+    if (!this.src || !this.bpm) return false;
+    this.slip = { p: this.src.raw(), t: this.playing && performance.now() }; this.loop.on = false; return this.setLoop(beats);
+  }
+  rollOff() {
+    const s = this.slip; if (!s) return; this.slip = null; this.loop.on = false; this.pushLoop();
+    if (s.t && this.playing) this.seek(s.p + (performance.now() - s.t) / 1000 * this.tempo); this.emit();
   }
   pushLoop() {
     this.file.send({ t: 'loop', on: this.loop.on, in: this.loop.in, out: this.loop.out });
