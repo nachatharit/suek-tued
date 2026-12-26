@@ -1,19 +1,20 @@
-import { setMaster, masterMeter, rms, ctx, outLatency } from './engine.js';
+import { setMaster, masterMeter, rms, ctx, outLatency, record } from './engine.js';
 import { Deck, syncTo } from './deck.js';
 import { Library } from './library.js';
 import { Listener } from './listen.js';
 import { AutoMix, STYLES } from './automix.js';
 import { pads, presets, rows, sampleBus, DrumMachine, lift } from './sampler.js';
 import { parseYouTube } from './youtube.js';
-import { $, h, knob, digits, mmss, toast, icon } from './ui.js';
+import { $, h, knob, digits, mmss, toast, icon, saveFile } from './ui.js';
 import { zoom, overview, spectrum } from './draw.js';
 import { load, meta, save, YT } from './store.js';
+import { keyName, mixable } from './analyze.js';
 
 const NAME = { A: 'ซ้าย', B: 'ขวา' };
-const FX = [['echo', 'ECHO'], ['reverb', 'REVERB'], ['flanger', 'FLANGER'], ['crush', 'CRUSH'], ['gate', 'GATE']];
+const FX = [['echo', 'ECHO'], ['reverb', 'REVERB'], ['flanger', 'FLANGER'], ['gate', 'GATE'], ['phaser', 'PHASER'], ['sweep', 'SWEEP'], ['crush', 'CRUSH'], ['robot', 'ROBOT']];
 const BEATS = [[0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2']];
 const LOOPS = [[0.25, '¼'], [0.5, '½'], [1, '1'], [2, '2'], [4, '4'], [8, '8'], [16, '16'], [32, '32']], ROLLS = [[0.125, '⅛'], ...LOOPS.slice(0, 7)];
-const MODES = [['cue', 'HOT CUE', 'ตั้งจุดแล้วกระโดดกลับมาได้'], ['roll', 'ROLL', 'กดค้างเพื่อรัวจังหวะ ปล่อยแล้วเพลงเดินต่อเหมือนไม่เคยหยุด'], ['loop', 'LOOP', 'วนลูปตามจำนวนบีต'], ['smp', 'SAMPLER', 'เสียงเอฟเฟกต์ 8 เสียง']];
+const MODES = [['cue', 'HOT CUE', 'ตั้งจุดแล้วกระโดดกลับมาได้'], ['roll', 'ROLL', 'กดค้างเพื่อรัวจังหวะ ปล่อยแล้วเพลงเดินต่อเหมือนไม่เคยหยุด'], ['loop', 'LOOP', 'วนลูปตามจำนวนบีต'], ['slice', 'SLICER', 'หั่นเพลง 8 บีตเป็น 8 ชิ้น กดค้างชิ้นไหนชิ้นนั้นเล่น ปล่อยแล้วเพลงเดินต่อ (ไฟล์เพลง)'], ['smp', 'SAMPLER', 'เสียงเอฟเฟกต์ 8 เสียง']];
 const lib = new Library(), drums = new DrumMachine(), decks = {}, ui = {};
 let xfade = 0, sharp = load('sharp', false), masterVol = 0.9, ear = null;
 
@@ -38,10 +39,10 @@ function buildDeck(id) {
   const d = (decks[id] = new Deck(id, video));
   const B = (label, on, cls = '', title) => h('button', { type: 'button', class: cls, onclick: on, title }, label), led = (label, on, cls, title) => { const b = B(null, on, `led ${cls}`, title); b.append(h('i'), label); return b; };
   // จอเหนือเครื่อง: วิดีโอ ชื่อเพลง คลื่นเสียง กริดบีต
-  u.title = h('h2'); u.by = h('p'); u.bpm = h('output', { class: 'digits big' }); u.el = h('output', { class: 'digits' }); u.rem = h('output', { class: 'digits' }); u.pct = h('output', { class: 'digits' });
+  u.title = h('h2'); u.by = h('p'); u.bpm = h('output', { class: 'digits big' }); u.key = h('span', { class: 'key' }); u.el = h('output', { class: 'digits' }); u.rem = h('output', { class: 'digits' }); u.pct = h('output', { class: 'digits' });
   u.over = h('canvas', { class: 'over', title: 'คลิกเพื่อข้ามไปตำแหน่งนั้น', onclick: (e) => { if (d.duration) d.leap(e.offsetX / u.over.clientWidth * d.duration); } });
-  u.spec = h('canvas', { class: 'spec' }); u.msg = h('div', { class: 'msg' }); screen.append(video, u.spec, u.msg);
-  head.append(h('b', { class: 'side' }, NAME[id]), h('div', { class: 'name' }, u.title, u.by), h('div', { class: 'tempo' }, u.bpm, h('small', {}, 'BPM')));
+  u.spec = h('canvas', { class: 'spec' }); u.msg = h('div', { class: 'msg' }); u.stems = h('div', { class: 'stems' }); screen.append(video, u.spec, u.stems, u.msg);
+  head.append(h('b', { class: 'side' }, NAME[id]), h('div', { class: 'name' }, u.title, u.by), u.key, h('div', { class: 'tempo' }, u.bpm, h('small', {}, 'BPM')));
   const grid = (l, f, t) => B(l, () => { if (d.bpm) f(); else toast('ยังไม่มี BPM เคาะ TAP ตามจังหวะก่อน'); }, '', t);
   foot.append(u.over, h('div', { class: 'times' }, u.el, h('div', { class: 'row seg grid' }, grid('÷2', () => d.setGrid(d.bpm / 2), 'BPM หาร 2'), grid('×2', () => d.setGrid(d.bpm * 2), 'BPM คูณ 2'), grid('−.1', () => d.setGrid(+(d.bpm - 0.1).toFixed(2)), 'ลด BPM 0.1'), grid('+.1', () => d.setGrid(+(d.bpm + 0.1).toFixed(2)), 'เพิ่ม BPM 0.1'), grid('◂', () => d.setGrid(d.bpm, d.offset - 0.01), 'เลื่อนเส้นบีตไปซ้าย 10ms'), grid('▸', () => d.setGrid(d.bpm, d.offset + 0.01), 'เลื่อนเส้นบีตไปขวา 10ms'), grid('⇄', () => d.setGrid(d.bpm, d.offset + d.beat / 2), 'สลับครึ่งบีต: ใช้เมื่อเส้นบีตลงสวนจังหวะ'), grid('1▸', () => d.setGrid(d.bpm, d.offset + d.beat), 'เลื่อนต้นห้องไป 1 บีต: ใช้เมื่อเส้นยาวไม่ตรงบีตแรกของห้อง')), u.rem));
   // แผงบน: ความเร็ว ซิงก์ ลูป กระโดด
@@ -51,6 +52,7 @@ function buildDeck(id) {
   u.sync = led('SYNC', () => press(d, 'sync'), 'white', 'ล็อกจังหวะให้ตรงกับอีกเด็ค');
   u.tap = h('button', { type: 'button', class: 'led green tap', title: 'เคาะตามจังหวะเพลงเพื่อหา BPM', onpointerdown: () => press(d, 'tap'), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { press(d, 'tap'); e.preventDefault(); } } }, h('i'), 'TAP');
   u.auto = led('AUTO', () => { if (!d.track) toast(`ใส่เพลงในเด็ค${NAME[id]}ก่อน`); else ear.auto(d); }, 'red autoBpm', 'ให้เว็บฟังเสียงแท็บนี้เพื่อหา BPM (ต้องกดอนุญาตครั้งแรก)');
+  u.lock = led('KEY LOCK', () => { d.file.setKeyLock(!d.file.keyLock); save(`lock${id}`, d.file.keyLock); paint(d); }, 'white keyLock', 'ปรับความเร็วแล้วเสียงไม่สูงต่ำตาม (YouTube เป็นแบบนี้อยู่แล้ว)'); d.file.keyLock = load(`lock${id}`, true);
   u.q = led('Q', () => { d.quantize = !d.quantize; paint(d); }, 'white', 'Quantize: คิวและการกระโดดเกาะบีตเสมอ');
   const size = (k) => { u.size = Math.max(0.25, Math.min(32, u.size * k)); if (d.loop.on) d.setLoop(u.size); paint(d); };
   u.loop = B('', () => loop(d, u.size), 'y', 'เปิด/ปิดลูป'); u.brake = B('BRAKE', () => d.brake(), 'r', 'แผ่นค่อยๆ หยุด'); u.spin = B('SPINBACK', () => d.spin(), 'r', 'หมุนแผ่นย้อน');
@@ -65,14 +67,14 @@ function buildDeck(id) {
   root.append(
     h('div', { class: 'panel' },
       h('div', { class: 'slot' }, u.tempo),
-      h('div', { class: 'keys' }, u.range, B('RESET', reset, 'flat', 'กลับไปความเร็วเดิมของเพลง'), h('span', { class: 'gap' }), u.auto, u.tap, u.sync, u.q),
+      h('div', { class: 'keys' }, u.range, B('RESET', reset, 'flat', 'กลับไปความเร็วเดิมของเพลง'), h('span', { class: 'gap' }), u.auto, u.lock, u.tap, u.sync, u.q),
       h('div', { class: 'keys' }, u.loop, B('½X', () => size(0.5), 'y', 'ลูปสั้นลงครึ่งหนึ่ง'), B('2X', () => size(2), 'y', 'ลูปยาวขึ้นเท่าตัว'), u.start, h('span', { class: 'gap' }), u.brake, u.spin),
       h('div', { class: 'keys jump' }, h('span', { class: 'lab' }, 'BEAT JUMP'), [[-16, '−16'], [-4, '−4'], [-1, '−1'], [1, '+1'], [4, '+4'], [16, '+16']].map(([n, l]) => B(l, () => d.jump(n), 'bl', `ข้าม ${l} บีต`)))),
     h('div', { class: 'well' }, u.jog, h('div', { class: 'tr' }, u.cue), h('div', { class: 'bend' }, h('span', { class: 'lab' }, 'PITCH BEND'), h('div', {}, nudge(-1, '−'), nudge(1, '+'))), h('div', { class: 'br' }, u.play)),
   );
   // แพดสี 8 ปุ่ม (วางอยู่บนมิกเซอร์) เปลี่ยนหน้าที่ด้วยปุ่มโหมด
   u.modes = h('div', { class: 'modes' }, MODES.map(([k, l, t]) => h('button', { type: 'button', value: k, title: t, onclick: () => { u.mode = k; d.rollOff(); paint(d); } }, l)));
-  const down = (i, e) => { if (u.mode === 'cue') d.hot(i, e.shiftKey); else if (u.mode === 'loop') loop(d, LOOPS[i][0]); else if (u.mode === 'smp') hit(i); else if (!d.roll(ROLLS[i][0])) toast(d.track ? NEEDBPM : 'ใส่เพลงในเด็คนี้ก่อน'); };
+  const down = (i, e) => { if (u.mode === 'cue') d.hot(i, e.shiftKey); else if (u.mode === 'slice') { if (!d.slice(i)) toast(!d.track ? 'ใส่เพลงในเด็คนี้ก่อน' : d.kind === 'yt' ? 'SLICER ใช้กับ YouTube ไม่ได้ เพราะ YouTube กระโดดช้ากว่าจังหวะ ใช้กับไฟล์เพลงแทน' : NEEDBPM); } else if (u.mode === 'loop') loop(d, LOOPS[i][0]); else if (u.mode === 'smp') hit(i); else if (!d.roll(ROLLS[i][0])) toast(d.track ? NEEDBPM : 'ใส่เพลงในเด็คนี้ก่อน'); };
   u.pads = h('div', { class: 'pads' }, d.cues.map((_, i) => {
     const b = h('button', { type: 'button', onclick: (e) => { if (e.detail) return; down(i, e); setTimeout(() => d.rollOff(), 400); }, oncontextmenu: (e) => { e.preventDefault(); if (u.mode === 'cue') d.hot(i, true); } }, h('b'), h('span')); // detail 0 = กดจากคีย์บอร์ด
     hold(b, (e) => down(i, e), () => d.rollOff()); return b;
@@ -81,8 +83,9 @@ function buildDeck(id) {
   u.fx = h('div', { class: 'fxs' }, FX.map(([k, l]) => h('button', { type: 'button', value: k, onclick: () => { const f = d.fx; if (f.name === k) f.on = !f.on; else { f.name = k; f.on = true; } d.applyFx(); paint(d); } }, l)));
   let was, at; u.paddle = h('button', { type: 'button', class: 'paddle', 'aria-label': `เปิดปิดเอฟเฟกต์เด็ค${NAME[id]}`, title: 'กดหนึ่งที: เปิดค้าง / กดค้าง: เปิดเฉพาะตอนกด', onclick: (e) => { if (!e.detail) fxOn(d, !d.fx.on); } }, h('i'));
   hold(u.paddle, () => { was = d.fx.on; at = performance.now(); fxOn(d, true); }, () => { if (was || performance.now() - at > 350) fxOn(d, false); });
-  d.addEventListener('change', () => { paint(d); if (u._bpm !== d.bpm) { u._bpm = d.bpm; lib.changed(); } });
+  d.addEventListener('change', () => { paint(d); const seen = `${d.bpm} ${d.track && meta.get(d.track.key).key}`; if (u._seen !== seen) { u._seen = seen; lib.changed(); } });
   d.addEventListener('ready', () => { lib.changed(); });
+  d.addEventListener('splitfail', () => toast('แยกเสียงร้องไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่'));
   d.addEventListener('ended', () => auto.ended(d));
   d.addEventListener('fail', () => { toast(`เด็ค${NAME[id]}: ${d.error}`); lib.changed(); auto.failed(d); });
   const mark = (v) => host.forEach((el) => el.classList.toggle('drop', v));
@@ -127,12 +130,18 @@ function paint(d) {
   u.host.forEach((el) => { el.classList.toggle('yt', yt); el.classList.toggle('file', d.kind === 'file'); el.classList.toggle('playing', d.playing); });
   u.art.style.backgroundImage = t?.thumb ? `url("${t.thumb}")` : '';
   u.msg.textContent = d.status === 'loading' ? (d.src.ad ? '' : yt ? 'กำลังโหลดจาก YouTube…' : 'กำลังเปิดเพลง…') : d.status === 'error' ? d.error : d.status === 'empty' ? 'จอเด็ค' + NAME[d.id] : '';
-  u.play.setAttribute('aria-label', d.playing ? 'หยุด' : 'เล่น'); on(u.play, d.playing); on(u.sync, d.synced); on(u.q, d.quantize); on(u.auto, ear?.force === d);
+  u.play.setAttribute('aria-label', d.playing ? 'หยุด' : 'เล่น'); on(u.play, d.playing); on(u.sync, d.synced); on(u.q, d.quantize); on(u.auto, ear?.force === d); on(u.lock, d.file.keyLock);
+  const key = t && meta.get(t.key).key; u.key.textContent = key ?? ''; u.key.title = key ? `คีย์ ${keyName(key)}` : ''; u.key.hidden = !key;
+  const st = d.status === 'ready' ? `${d.stems} ${d.part}` : ''; // แยกเสียงร้อง: ปุ่ม -> ความคืบหน้า -> เลือกฟังส่วนไหน
+  if (u._st !== st) {
+    u._st = st; u.stems.replaceChildren(...(!st || !YT ? [] : typeof d.stems === 'string' ? [h('span', {}, d.stems)] : d.stems ? [['all', 'ครบ'], ['music', 'ดนตรีล้วน'], ['voice', 'เสียงร้องล้วน']].map(([k, l]) => { const b = h('button', { type: 'button', onclick: () => d.setPart(k) }, l); on(b, d.part === k); return b; })
+      : [h('button', { type: 'button', title: 'แยกในเครื่องคุณ เพลงไม่ถูกส่งไปไหน ครั้งแรกต้องโหลดตัวแยก 54 MB ครั้งต่อไปใช้ได้ทันที', onclick: () => d.separate() }, 'แยกเสียงร้อง')]));
+  }
   if (d.loop.on && !d.slip) u.size = d.loop.beats;
   u.loop.textContent = `LOOP ${LOOPS.find(([v]) => v === u.size)?.[1] ?? u.size}`; on(u.loop, d.loop.on);
   [...u.modes.children].forEach((b) => on(b, b.value === u.mode));
   [...u.pads.children].forEach((b, i) => {
-    const m = u.mode, c = d.cues[i], [x, y, lit, name] = m === 'cue' ? [i + 1, c == null ? '' : mmss(c), c != null, `ฮอตคิว ${i + 1}${c == null ? ' ว่าง' : ''}`] : m === 'smp' ? [pads[i].name, '', true, pads[i].name]
+    const m = u.mode, c = d.cues[i], [x, y, lit, name] = m === 'cue' ? [i + 1, c == null ? '' : mmss(c), c != null, `ฮอตคิว ${i + 1}${c == null ? ' ว่าง' : ''}`] : m === 'smp' ? [pads[i].name, '', true, pads[i].name] : m === 'slice' ? [i + 1, '', false, `ชิ้นที่ ${i + 1}`]
       : [(m === 'loop' ? LOOPS : ROLLS)[i][1], '', d.loop.on && d.loop.beats === (m === 'loop' ? LOOPS : ROLLS)[i][0], `${m === 'loop' ? 'ลูป' : 'กดค้างเพื่อรัว'} ${(m === 'loop' ? LOOPS : ROLLS)[i][1]} บีต`];
     b.firstChild.textContent = x; b.lastChild.textContent = y; b.classList.toggle('lit', lit); b.classList.toggle('word', m === 'smp'); b.setAttribute('aria-label', name); b.title = m === 'cue' ? 'ว่าง: ตั้งจุด / ตั้งแล้ว: กระโดดไป / Shift+คลิก: ลบ' : name;
   });
@@ -194,11 +203,11 @@ function put(track, d) {
 // กันพลาด: เด็คที่กำลังออกเสียงต้องสั่งโหลดซ้ำอีกครั้งภายใน 3 วิ
 let swap = {};
 function confirmSwap(d, t) { if (swap.d === d && swap.t === t && Date.now() - swap.at < 3000) return true; swap = { d, t, at: Date.now() }; toast(`เด็ค${NAME[d.id]}กำลังออกเสียงอยู่ กดอีกครั้งเพื่อเปลี่ยนเพลงเลย`); return false; }
-const row = (t, found) => h('li', { class: `track${t.error ? ' bad' : ''}`, draggable: true, ondragstart: (e) => { e.dataTransfer.setData('text/x-tued', t.key); e.dataTransfer.effectAllowed = 'copyMove'; },
+const row = (t, found) => h('li', { class: `track${t.error ? ' bad' : ''}`, 'data-key': meta.get(t.key).key, draggable: true, ondragstart: (e) => { e.dataTransfer.setData('text/x-tued', t.key); e.dataTransfer.effectAllowed = 'copyMove'; },
   ondragover: found ? null : (e) => e.preventDefault(), ondrop: found ? null : (e) => { const k = e.dataTransfer.getData('text/x-tued'); if (k) { e.preventDefault(); e.stopPropagation(); lib.move(k, t.key); } } },
 h('span', { class: 'thumb', style: t.thumb ? `background-image:url("${t.thumb}")` : '' }),
 h('span', { class: 'what' }, h('b', {}, t.title), h('small', {}, t.error ?? t.author)),
-h('span', { class: 'num' }, bpmOf(t)), h('span', { class: 'num' }, t.dur ? mmss(t.dur) : ''),
+h('span', { class: 'num' }, bpmOf(t)), h('span', { class: 'num key', title: keyName(meta.get(t.key).key) }, meta.get(t.key).key ?? ''), h('span', { class: 'num' }, t.dur ? mmss(t.dur) : ''),
 h('button', { type: 'button', class: 'to a', onclick: () => put(t, decks.A), 'aria-label': `ใส่เด็คซ้าย: ${t.title}` }, 'ซ้าย'), h('button', { type: 'button', class: 'to b', onclick: () => put(t, decks.B), 'aria-label': `ใส่เด็คขวา: ${t.title}` }, 'ขวา'),
 found ? h('button', { type: 'button', class: 'rm', title: 'เก็บเข้าคลัง', 'aria-label': 'เก็บเข้าคลัง', onclick: () => { lib.add([t]); toast('เก็บเข้าคลังแล้ว'); } }, '+') : h('button', { type: 'button', class: 'rm', title: 'เอาออกจากคลัง', 'aria-label': `เอาออก: ${t.title}`, onclick: () => lib.remove(t.key) }, icon('x')));
 const bpmOf = (t) => { const b = meta.get(t.key).bpm; return b ? String(Math.round(b * 10) / 10) : ''; };
@@ -207,7 +216,7 @@ function drawLib() {
   const show = q && !link ? lib.tracks.filter((t) => `${t.title} ${t.author}`.toLowerCase().includes(q)) : lib.tracks;
   const old = $('#crate .list')?.scrollTop ?? 0, list = h('ul', { class: 'list' }, show.map((t) => row(t)));
   $('#crate').replaceChildren(list, ...(show.length ? [] : [h('p', { class: 'hint' }, !YT ? 'ไม่มีเพลงนี้ในคลัง กด "เปิดไฟล์เพลง" เพื่อเพิ่ม' : q ? 'ไม่มีเพลงนี้ในคลัง กด "เพิ่ม / ค้นหา" เพื่อหาบน YouTube' : 'คลังว่างอยู่ วางลิงก์ YouTube หรือเปิดไฟล์เพลงเพื่อเริ่ม')])); list.scrollTop = old;
-  $('#count').textContent = `${lib.tracks.length} เพลง`;
+  ui.fit = null; // ให้ทาสีคีย์ที่เข้ากันใหม่
   $('#results').replaceChildren(...(lib.results ? [h('div', { class: 'resHead' }, h('h3', {}, lib.results.length ? 'ผลค้นหาจาก YouTube' : 'ไม่เจอเพลงนี้บน YouTube'), h('button', { type: 'button', class: 'mini', onclick: () => { lib.results = null; drawLib(); } }, 'ปิด')), h('ul', { class: 'list found' }, lib.results.map((t) => row(t, true)))] : []));
 }
 async function dropped(e) {
@@ -280,6 +289,14 @@ $('#autoDj').addEventListener('click', (e) => {
   auto.toggle(!auto.on); on(e.currentTarget, auto.on);
   if (auto.on && !ear.live && lib.tracks.some((t) => t.id && !meta.get(t.key).bpm)) toast('อยากให้มิกซ์ตรงจังหวะ: กด AUTO ที่เด็ค YouTube หนึ่งครั้งแล้วอนุญาต เว็บจะฟังหา BPM ให้ทุกเพลงเอง');
 });
+let rec = null; if (!YT) globalThis.claude?.use('downloads').then((d) => { $('#rec').hidden = !d; }); // บน claude.ai บางคนเก็บไฟล์ไม่ได้
+$('#rec').addEventListener('click', async () => {
+  const b = $('#rec');
+  if (rec) { const r = rec; rec = null; on(b, false); b.textContent = 'อัดมิกซ์'; const name = `ศึกตื๊ด ${new Date(r.at).toLocaleString('sv').replaceAll(':', '.')}.${r.ext}`; if (await saveFile(name, await r.stop())) toast(`บันทึก "${name}" แล้ว`); return; }
+  await ctx.resume(); rec = record(); if (!rec) return toast('เบราว์เซอร์นี้อัดเสียงไม่ได้ ลองใช้ Chrome, Edge หรือ Safari รุ่นใหม่');
+  rec.at = Date.now(); on(b, true); toast([decks.A, decks.B].some((d) => d.kind === 'yt') ? 'กำลังอัด แต่เสียงจาก YouTube จะไม่ติดในไฟล์ เพราะ YouTube ไม่เปิดเสียงให้' : 'กำลังอัดเสียงมิกซ์ กดอีกครั้งเพื่อหยุดและเก็บไฟล์');
+});
+addEventListener('beforeunload', (e) => { if (rec) e.preventDefault(); }); // กันเผลอปิดหน้าแล้วที่อัดไว้หาย
 $('#help').addEventListener('click', () => $('#keys').showModal());
 
 // เปิดมาแล้วกดเล่นได้เลย
@@ -306,6 +323,15 @@ let lastStep = -1;
   const l = leader(), n = l?.bpm ? ((Math.floor(l.beatAt()) % 16) + 16) % 16 : drums.on ? drums.step : -1;
   bulbs.forEach((b, i) => { b.className = i === n ? 'now' : n >= 0 && i < n ? 'lit' : ''; });
   const st = drums.on ? drums.step : -1; if (st !== lastStep) { cells.forEach((r) => { r[lastStep]?.classList.remove('now'); r[st]?.classList.add('now'); }); lastStep = st; }
+  if (rec) { const s = `หยุดอัด ${mmss((Date.now() - rec.at) / 1000)}`; if ($('#rec').textContent !== s) $('#rec').textContent = s; }
+  // สีเขียว = คีย์ที่มิกซ์เข้ากับเพลงที่กำลังเล่น
+  const k = (d) => (d?.track && meta.get(d.track.key).key) || '', lit = k(l), fit = [lit, k(decks.A), k(decks.B)].join();
+  if (ui.fit !== fit) {
+    ui.fit = fit; for (const el of document.querySelectorAll('.track')) el.classList.toggle('fit', mixable(el.dataset.key, lit));
+    for (const d of ['A', 'B']) ui[d].key.classList.toggle('fit', mixable(k(decks.A), k(decks.B)));
+    $('#count').textContent = `${lib.tracks.length} เพลง${lit ? ` · คีย์สีเขียวเข้ากับเพลงที่เล่นอยู่ (${lit})` : ''}`;
+  }
+  for (const d of [decks.A, decks.B]) if (ui[d.id].mode === 'slice' && d.bpm) { const now = ((Math.floor(d.beatAt()) % 8) + 8) % 8; [...ui[d.id].pads.children].forEach((b, i) => b.classList.toggle('lit', i === now && d.playing)); }
   $('#drumSrc').textContent = l?.bpm ? `เกาะจังหวะเด็ค${NAME[l.id]}` : 'ใช้ BPM ของตัวเอง'; $('#mix').classList.toggle('busy', !!auto.job); ui.mix.classList.toggle('on', !!auto.job); oled();
   requestAnimationFrame(frame);
 })();

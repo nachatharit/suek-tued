@@ -46,3 +46,9 @@ export const icon = (name) => {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.classList.add('ic', name);
   const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', d); s.append(p); return s;
 };
+
+// เก็บไฟล์ลงเครื่อง ในหน้า artifact ของ claude.ai ต้องขอผ่านแพลตฟอร์ม
+export async function saveFile(filename, data) {
+  if (globalThis.claude?.use) { try { await (await claude.use('downloads')).save({ filename, data }); return true; } catch { return false; } }
+  const a = h('a', { href: URL.createObjectURL(data), download: filename }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return true;
+}

@@ -3,6 +3,7 @@
 import { ctx, limiter, gain, outLatency } from './engine.js';
 import { runJob } from './deck.js';
 import { chirp } from './analyze.js';
+import { meta } from './store.js';
 
 const FIRST = 9, EVERY = 3, KEEP = 60; // วินาที: ฟังก่อนเดาครั้งแรก / เดาซ้ำทุก / ฟังนานสุดเพื่อเก็บรายละเอียด
 const audible = (d) => d.playing && d.trim * d.level * d.xf > 0.02;
@@ -67,11 +68,15 @@ export class Listener {
     if (r.sure) d.hint = '';
     else if (r.done) d.hint = `ราวๆ ${r.done} BPM ฟังต่อให้แม่นขึ้น… ${Math.floor(secs)} วิ`;
     else d.hint = secs > 30 ? 'ยังจับจังหวะไม่ชัด ฟังต่ออยู่ หรือเคาะ TAP แทนได้' : `กำลังฟังหา BPM… ${Math.floor(secs)} วิ`;
-    if (r.done && secs > KEEP) { d.hint = ''; this.stop(); return; }
+    if (secs > 20 && !r.keyed) { r.keyed = true; this.key(r); }
+    if (r.done && secs > KEEP) { d.hint = ''; this.key(r); this.stop(); return; }
     if (!r.busy && secs >= r.next) { r.next = secs + EVERY; r.busy = true; this.guess(r).finally(() => { r.busy = false; }); }
   }
+  heard(r) { const all = new Float32Array(r.n); let o = 0; for (const b of r.x) { if (o + b.length > r.n) break; all.set(b, o); o += b.length; } return all; }
+  // หาคีย์จากเสียงเดียวกัน (YouTube ไม่เปลี่ยนเสียงสูงต่ำตามความเร็ว)
+  async key(r) { const { key } = await runJob({ kind: 'key', x: this.heard(r), sr: ctx.sampleRate }); if (key) { meta.set(r.track.key, { key }); r.d.emit(); } }
   async guess(r) {
-    const sr = ctx.sampleRate, all = new Float32Array(r.n); let o = 0; for (const b of r.x) { if (o + b.length > r.n) break; all.set(b, o); o += b.length; }
+    const sr = ctx.sampleRate, all = this.heard(r);
     if (r.delay === null) {
       const c = await runJob({ kind: 'delay', x: all.slice(0, sr * 1.6), sr, at: r.at - r.t0 }); if (this.rec !== r) return;
       if (c.score < 14) { this.close(); this.say('ไม่ได้ยินเสียงจากหน้านี้ กด AUTO ใหม่แล้วเลือกแชร์แท็บ "ศึกตื๊ด"'); return; }

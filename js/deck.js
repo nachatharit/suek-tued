@@ -7,6 +7,13 @@ const worker = new Worker(new URL('./analyze-worker.js', import.meta.url), { typ
 const jobs = new Map(); let job = 0;
 worker.onmessage = ({ data }) => { jobs.get(data.id)?.(data); jobs.delete(data.id); };
 export const runJob = (m) => new Promise((ok) => { jobs.set(++job, ok); worker.postMessage({ id: job, ...m }, [m.x.buffer]); });
+// ตัวแยกเสียงร้องหนักและต้องโหลดโมเดล จึงเปิดเมื่อผู้ใช้กดครั้งแรกเท่านั้น
+let splitter; const splits = new Map();
+function split(m, on) {
+  splitter ??= Object.assign(new Worker(new URL('./stems-worker.js', import.meta.url), { type: 'module' }), { onmessage: ({ data }) => splits.get(data.id)?.(data) });
+  splits.set(++job, on); splitter.postMessage({ id: job, ...m }, [m.l.buffer, m.r.buffer]);
+}
+const decode = async (track) => (track.render ? (track.buffer ??= await track.render()) : ctx.decodeAudioData(await track.file.arrayBuffer()));
 const workletReady = ctx.audioWorklet.addModule(new URL('./deck-processor.js', import.meta.url));
 
 class FileSource {
@@ -23,7 +30,7 @@ class FileSource {
         const was = this.playing; this.st = data; this.playing = data.on; if (was !== data.on) this.on.change();
       };
     }
-    const buf = track.render ? (track.buffer ??= await track.render()) : await ctx.decodeAudioData(await track.file.arrayBuffer());
+    const buf = await decode(track);
     const ch = [...Array(Math.min(2, buf.numberOfChannels)).keys()].map((c) => buf.getChannelData(c).slice());
     let info = null;
     if (!track.peaks) {
@@ -31,7 +38,7 @@ class FileSource {
       info = runJob({ x: mono, sr: buf.sampleRate });
     }
     this.duration = buf.duration; this.st = { p: 0, r: 0, t: ctx.currentTime }; this.playing = false;
-    this.send({ t: 'load', ch }, ch.map((c) => c.buffer));
+    this.send({ t: 'load', ch }, ch.map((c) => c.buffer)); this.setKeyLock(this.keyLock);
     return info;
   }
   send(m, transfer = []) { this.node?.port.postMessage({ ...m, n: ++this.n }, transfer); }
@@ -42,6 +49,7 @@ class FileSource {
   seek(p) { this.st = { ...this.st, p, t: ctx.currentTime }; this.send({ t: 'seek', pos: p }); }
   shift(d) { this.st.p += d; this.send({ t: 'shift', d }); }
   setRate(v) { if (Math.abs(v - (this.rate ?? 0)) > 1e-6) { this.rate = v; this.send({ t: 'tempo', v }); } }
+  setKeyLock(on) { this.keyLock = on; this.send({ t: 'keyLock', on }); }
   setVolume() {}
   tick() {}
 }
@@ -74,7 +82,7 @@ export class Deck extends EventTarget {
   async load(track) {
     const token = (this.token = {});
     this.src?.unload();
-    Object.assign(this, { track, status: 'loading', error: '', cue: 0, taps: [], synced: false, phase: 0, tempo: 1, fade: 1, hint: '', heard: 0 });
+    Object.assign(this, { track, status: 'loading', error: '', cue: 0, taps: [], synced: false, phase: 0, tempo: 1, fade: 1, hint: '', heard: 0, stems: null, part: 'all' });
     this.loop = { on: false, in: 0, out: 0, beats: 0 }; this.slip = null; this.fx.on = false; this.applyFx();
     const m = meta.get(track.key); this.bpm = m.bpm ?? 0; this.offset = m.offset ?? 0; this.cues = m.cues ?? Array(8).fill(null); this.start = m.start ?? 0; this.lock = 1; this.channel.setBass(1);
     this.src = track.id ? this.yt : this.file; delete track.error; this.emit();
@@ -84,7 +92,7 @@ export class Deck extends EventTarget {
       this.file.rate = null; this.file.setRate(1); track.dur = this.file.duration;
       this.toStart();
       const info = await pending; if (!info) return;
-      track.peaks = info.peaks;
+      track.peaks = info.peaks; if (info.key) meta.set(track.key, { key: info.key });
       if (info.tempo && !meta.get(track.key).bpm) {
         const { bpm, offset, down } = info.tempo, grid = { bpm, offset: offset + (down ?? 0) * 60 / bpm }; meta.set(track.key, grid);
         if (this.token === token) Object.assign(this, grid);
@@ -140,6 +148,24 @@ export class Deck extends EventTarget {
     if (!this.src || !this.bpm) return false;
     this.slip = { p: this.src.raw(), t: this.playing && performance.now() }; this.loop.on = false; return this.setLoop(beats);
   }
+  // แยกเสียงร้องกับดนตรี (ไฟล์เท่านั้น) stems: null = ยังไม่แยก, ข้อความ = กำลังทำ, true = พร้อม
+  async separate() {
+    const { track, token } = this; if (this.kind !== 'file' || this.stems || !track) return; const say = (s) => { this.stems = s; this.emit(); }; say('กำลังเตรียม…');
+    const buf = await decode(track), l = buf.getChannelData(0).slice(), r = buf.numberOfChannels > 1 ? buf.getChannelData(1).slice() : l.slice();
+    split({ l, r, sr: buf.sampleRate }, (m) => {
+      if (this.token !== token) return; // เปลี่ยนเพลงไปแล้ว
+      if (m.mb) say(`กำลังโหลดตัวแยกเสียง ${Math.round(m.mb)}/54 MB`); else if (m.p) say(`กำลังแยก ${Math.round(m.p * 100)}%`);
+      else if (m.error) { say(null); this.dispatchEvent(new CustomEvent('splitfail', { detail: m.error })); } else { this.file.send({ t: 'voice', ch: m.ch }, m.ch.map((c) => c.buffer)); say(true); }
+    });
+  }
+  setPart(k) { this.part = k; const [mix, sing] = { all: [1, 0], music: [1, -1], voice: [0, 1] }[k]; this.file.send({ t: 'part', mix, sing }); this.emit(); }
+  // SLICER: ท่อนละ 8 บีตหั่นเป็น 8 ชิ้น กดค้างชิ้นไหนชิ้นนั้นเล่นวน (ยังตรงจังหวะ) ปล่อยแล้วเพลงเดินต่อเหมือนไม่เคยหยุด
+  slice(i) {
+    if (this.kind !== 'file' || !this.bpm) return false;
+    const s = (this.slip ??= { p: this.src.raw(), t: this.playing && performance.now() }), b = this.beatAt(s.p + (s.t ? (performance.now() - s.t) / 1000 * this.tempo : 0));
+    const at = Math.max(0, this.offset + (Math.floor(b / 8) * 8 + i) * this.beat); this.loop = { on: true, in: at, out: at + this.beat, beats: 1 };
+    this.seek(at + (b - Math.floor(b)) * this.beat); this.pushLoop(); this.emit(); return true;
+  }
   rollOff() {
     const s = this.slip; if (!s) return; this.slip = null; this.loop.on = false; this.pushLoop();
     if (s.t && this.playing) this.seek(s.p + (performance.now() - s.t) / 1000 * this.tempo); this.emit();
@@ -176,7 +202,7 @@ export class Deck extends EventTarget {
       const k = (performance.now() - this.braking.t) / 900; this.fade = Math.max(0, 1 - k); s.send(this.braking.rate * (1 - k * 0.8));
       if (k >= 1) { this.braking = null; s.play(false); setTimeout(() => { s.braking = false; this.fade = 1; }, 300); }
     }
-    s.tick();
+    s.tick(); if (this.fx.on && this.fx.name === 'sweep') this.channel.sweep(this.beatAt() / this.fx.beats / 2);
     let v = this.trim * this.level * this.xf;
     this.channel.setLevel(this.level * this.xf); this.channel.setTrim(this.trim);
     if (this.kind === 'yt') {

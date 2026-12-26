@@ -1,4 +1,6 @@
 import { PEAK_RATE } from './analyze.js';
+// คลื่นแยกสี: เบสแดง เสียงกลางเขียว เสียงแหลมฟ้า (เหมือนกันทั้งสองเด็ค) ส่วนสีประจำเด็คใช้กับเพลงที่ไม่มีคลื่นเสียง
+const BANDS = ['#ff3b30', '#35d873', '#a9dcff'];
 const TINT = { A: ['#ff4d17', '#ffb26b', '#ffffff'], B: ['#1f6bff', '#86c0ff', '#ffffff'] }, HEAD = '#ffffff';
 const PAD = ['#ff4b40', '#ff8f3f', '#2f9bff', '#ffc93d', '#3ddc6e', '#c77dff', '#22d3e0', '#8f7bff'];
 const FONT = '600 12px Kanit, sans-serif';
@@ -23,7 +25,7 @@ export function zoom(cv, d, up) {
     if (pk) {
       const n = 2, per = n / PEAK_RATE, bw = Math.max(1, per / d.tempo * pps - 0.35);
       [['low', 0.94, 0], ['mid', 0.72, 1], ['high', 0.5, 2]].forEach(([k, s, i]) => {
-        g.fillStyle = c[i]; g.beginPath();
+        g.fillStyle = BANDS[i]; g.beginPath();
         for (let q = Math.max(0, Math.floor(t0 / per)); q < Math.min(pk.low.length / n, t1 / per); q++) { const v = band(pk[k], q * n, n) * s * h; if (v > 0.5) g.rect(X(q * per), base, bw, dir * v); }
         g.fill();
       });
@@ -51,7 +53,7 @@ export function overview(cv, d) {
   if (cv._dirty || cv._pk !== pk) {
     cv._dirty = false; cv._pk = pk; const o = (cv._img ??= document.createElement('canvas')); o.width = cv.width; o.height = cv.height;
     const q = o.getContext('2d'); q.setTransform(cv.width / w, 0, 0, cv.width / w, 0, 0); q.fillStyle = '#0d0b0e'; q.fillRect(0, 0, w, h);
-    if (pk) { const n = pk.low.length / w; [['low', 1, 0], ['mid', 0.7, 1], ['high', 0.45, 2]].forEach(([k, s, i]) => { q.fillStyle = c[i]; for (let x = 0; x < w; x++) { const v = band(pk[k], Math.floor(x * n), Math.ceil(n)) * s * (h - 4); q.fillRect(x, h - v, 1, v); } }); }
+    if (pk) { const n = pk.low.length / w; [['low', 1, 0], ['mid', 0.7, 1], ['high', 0.45, 2]].forEach(([k, s, i]) => { q.fillStyle = BANDS[i]; for (let x = 0; x < w; x++) { const v = band(pk[k], Math.floor(x * n), Math.ceil(n)) * s * (h - 4); q.fillRect(x, h - v, 1, v); } }); }
   }
   g.drawImage(cv._img, 0, 0, w, h); if (!d.track || !dur) return;
   const x = d.pos() / dur * w;

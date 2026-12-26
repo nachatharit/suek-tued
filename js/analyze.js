@@ -152,3 +152,49 @@ export function findChirp(x, sr, at) {
   for (let k = 0; k < lags; k++) { let s = 0; for (let i = 0; i < c.length; i++) s += c[i] * x[from + k + i]; s = Math.abs(s); sum += s * s; if (s > top) { top = s; lag = k; } }
   return { delay: lag / sr, score: top / (Math.sqrt(sum / lags) || 1) };
 }
+
+// หาคีย์เพลง: รวมพลังงานของแต่ละโน้ต (12 เสียง) ทั้งเพลง แล้วเทียบกับแบบของ 24 คีย์ คืนรหัสวงล้อ Camelot เช่น 8A
+const MAJOR = [1.2, 0, 1, 0, 1, 1, 0, 1.1, 0, 1, 0, 1], MINOR = [1.2, 0, 1, 1, 0, 1, 0, 1.1, 1, 0, 1, 0], BANDS = [[60, 150, 0.5], [150, 400, 1], [400, 1000, 1], [1000, 2000, 1]];
+const NOTE = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const wheel = (pc, minor) => `${((pc + (minor ? 3 : 0)) * 7 + 7) % 12 + 1}${minor ? 'A' : 'B'}`;
+export const keyName = (code) => { for (const minor of [0, 1]) for (let p = 0; p < 12; p++) if (wheel(p, minor) === code) return NOTE[p] + (minor ? 'm' : ''); return ''; };
+// มิกซ์แล้วไม่เพี้ยนกัน = เลขเดียวกัน หรือตัวอักษรเดียวกันแล้วเลขติดกัน
+export const mixable = (a, b) => { if (!a || !b) return false; const d = Math.abs(parseInt(a) - parseInt(b)); return d === 0 || (a.at(-1) === b.at(-1) && (d === 1 || d === 11)); };
+
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+  for (let len = 2; len <= n; len <<= 1) {
+    const w = -2 * Math.PI / len, cw = Math.cos(w), sw = Math.sin(w), half = len >> 1;
+    for (let i = 0; i < n; i += len) { let c = 1, s = 0; for (let k = i; k < i + half; k++) { const q = k + half, a = re[q] * c - im[q] * s, b = re[q] * s + im[q] * c; re[q] = re[k] - a; im[q] = im[k] - b; re[k] += a; im[k] += b; const t = c * cw - s * sw; s = s * cw + c * sw; c = t; } }
+  }
+}
+export function chroma(x, sr) {
+  // ย่อเหลือราว 11-12kHz พอสำหรับโน้ตดนตรี แล้วเก็บเฉพาะยอดความถี่ 60-2000Hz
+  const D = Math.max(1, Math.round(sr / 11500)), T = 8 * D, tap = Float32Array.from({ length: T }, (_, i) => { const u = (i - (T - 1) / 2) / D; return (u ? Math.sin(Math.PI * 0.9 * u) / (Math.PI * u) : 0.9) * (0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / T)) / D; });
+  const N = 8192, rate = sr / D, n = Math.floor((x.length - T) / D), hop = Math.max(N / 2, Math.floor((n - N) / 400)), fine = new Float64Array(120); // 10 ช่องต่อเสียง ไว้หาว่าเพลงจูนเพี้ยนไปเท่าไร
+  for (let at = 0; at + N <= n; at += hop) {
+    const re = new Float32Array(N), im = new Float32Array(N);
+    for (let i = 0; i < N; i++) { let s = 0; const o = (at + i) * D; for (let k = 0; k < T; k++) s += x[o + k] * tap[k]; re[i] = s * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); }
+    fft(re, im);
+    for (const [f0, f1, w] of BANDS) { // แต่ละย่านมีน้ำหนักเท่ากัน กระเดื่องกับแฮทจะได้ไม่กลบโน้ต
+      const m = (k) => Math.hypot(re[k], im[k]), hits = []; let top = 1e-3, sum = 1e-9;
+      for (let k = Math.ceil(f0 * N / rate); k <= f1 * N / rate; k++) {
+        const v = m(k), p = m(k - 1), q = m(k + 1); top = Math.max(top, v); if (v <= p || v < q) continue;
+        const a = Math.log(p + 1e-12), b = Math.log(v), c = Math.log(q + 1e-12); hits.push([(k + 0.5 * (a - c) / (a - 2 * b + c)) * rate / N, v]);
+      }
+      const loud = hits.filter(([, v]) => v > top * 0.15); for (const [, v] of loud) sum += v;
+      for (const [f, v] of loud) fine[((Math.round(120 * Math.log2(f / 261.6256)) % 120) + 120) % 120] += w * v / sum;
+    }
+  }
+  let re = 0, im = 0; fine.forEach((v, i) => { re += v * Math.cos(2 * Math.PI * i / 10); im += v * Math.sin(2 * Math.PI * i / 10); });
+  const tune = Math.atan2(im, re) / (2 * Math.PI) * 10, out = new Float64Array(12); // เพลงที่จูนไม่ตรง A=440 เลื่อนกลับก่อนนับ
+  fine.forEach((v, i) => { out[((Math.round((i - tune) / 10) % 12) + 12) % 12] += v; });
+  return out.map((v, i) => Math.max(0, v - 0.1 * out[(i + 8) % 12])); // หักโอเวอร์โทนที่ 5 ซึ่งดังเป็นโน้ตหลอกสูงขึ้นไปคู่สามเมเจอร์
+}
+export function keyOf(x, sr) { return keyFrom(chroma(x, sr)); }
+export function keyFrom(c) {
+  const norm = (v) => { const m = v.reduce((a, b) => a + b, 0) / 12, d = Array.from(v, (y) => y - m), s = Math.hypot(...d) || 1; return d.map((y) => y / s); }, u = norm(c), all = [];
+  for (const [minor, prof] of [[0, norm(MAJOR)], [1, norm(MINOR)]]) for (let p = 0; p < 12; p++) all.push([prof.reduce((s, v, i) => s + v * u[(i + p) % 12], 0), wheel(p, minor)]);
+  all.sort((a, b) => b[0] - a[0]); return all[0][0] > 0.35 ? all[0][1] : null; // เสียงที่ไม่มีโน้ตชัด (กลองล้วน) ไม่ตอบ
+}

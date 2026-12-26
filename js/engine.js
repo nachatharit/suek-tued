@@ -12,12 +12,21 @@ export const biquad = (type, f, q, c = ctx) => {
 const glide = (param, v, t = 0.015) => param.setTargetAtTime(v, ctx.currentTime, t);
 export const chain = (...n) => { n.reduce((a, b) => (a.connect(b), b)); return n.at(-1); };
 
-export const master = gain(0.9);
-export const limiter = ctx.createDynamicsCompressor();
-Object.entries({ threshold: -4, knee: 3, ratio: 20, attack: 0.002, release: 0.15 }).forEach(([k, v]) => { limiter[k].value = v; });
+export const master = gain(1), volume = gain(0.9); // master = เสียงรวมทุกอย่าง, volume = ปุ่ม MASTER
+const limit = () => { const c = ctx.createDynamicsCompressor(); Object.entries({ threshold: -4, knee: 3, ratio: 20, attack: 0.002, release: 0.15 }).forEach(([k, v]) => { c[k].value = v; }); return c; };
+export const limiter = limit();
 export const masterMeter = ctx.createAnalyser(); masterMeter.fftSize = 1024;
-chain(master, limiter, masterMeter, ctx.destination);
-export const setMaster = (v) => glide(master.gain, v);
+chain(master, volume, limiter, masterMeter, ctx.destination);
+export const setMaster = (v) => glide(volume.gain, v);
+
+// อัดเสียงรวมเป็นไฟล์ แยกสายก่อนปุ่ม MASTER หรี่ลำโพงแล้วไฟล์ยังดังเท่าเดิม
+const TYPES = [['audio/mp4;codecs=mp4a.40.2', 'm4a'], ['audio/webm;codecs=opus', 'webm'], ['audio/mp4', 'm4a'], ['audio/ogg;codecs=opus', 'ogg']];
+export function record() {
+  const [type, ext] = TYPES.find(([t]) => globalThis.MediaRecorder?.isTypeSupported(t)) ?? []; if (!type) return null;
+  const tap = gain(0.9), out = ctx.createMediaStreamDestination(), parts = [], rec = new MediaRecorder(out.stream, { mimeType: type, audioBitsPerSecond: 256000 });
+  chain(master, tap, limit(), out); rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); }; rec.start(1000);
+  return { ext, stop: () => new Promise((ok) => { rec.onstop = () => { master.disconnect(tap); ok(new Blob(parts, { type: type.split(';')[0] })); }; rec.stop(); }) };
+}
 
 // Linkwitz-Riley 4 สองจุดตัด: รวมกลับแล้วแบน และบิดซ้ายสุดคือเงียบจริง (Q ของ LP/HP ใน WebAudio เป็น dB)
 const BUTTER = -3.0103;
@@ -57,7 +66,7 @@ export class Channel {
     // เอฟเฟกต์อยู่หลังเฟดเดอร์ เพื่อให้หางเอคโค่ลอยต่อได้หลังดึงเพลงออก
     this.dry = gain(1); chain(this.fader, this.dry, this.out);
     chain(this.out, this.meter); this.out.connect(master);
-    this.send = { echo: gain(0), reverb: gain(0), flanger: gain(0), crush: gain(0) };
+    this.send = { echo: gain(0), reverb: gain(0), flanger: gain(0), crush: gain(0), phaser: gain(0), sweep: gain(0), robot: gain(0) };
     Object.values(this.send).forEach((s) => this.fader.connect(s));
 
     this.delay = ctx.createDelay(4); this.delay.delayTime.value = 0.35; const fb = gain(0.58);
@@ -69,6 +78,10 @@ export class Channel {
     this.lfo = ctx.createOscillator(); this.lfo.frequency.value = 0.25; chain(this.lfo, gain(0.0032)).connect(fl.delayTime); this.lfo.start();
     const sh = ctx.createWaveShaper(); sh.curve = crushCurve;
     chain(this.send.crush, sh, biquad('lowpass', 7000, 0), gain(0.8), this.out);
+    const ap = [300, 500, 900, 1600, 2800, 4800].map((f) => biquad('allpass', f, 0.6)), ph = ctx.createOscillator(), wide = gain(1400); ph.frequency.value = 0.2; chain(ph, wide); ap.forEach((b) => wide.connect(b.detune)); ph.start();
+    chain(this.send.phaser, ...ap, this.out); this.ph = ph;
+    this.wah = biquad('lowpass', 800, 11); chain(this.send.sweep, this.wah, gain(0.9), this.out);
+    const ring = gain(0), tone = ctx.createOscillator(); tone.frequency.value = 85; tone.connect(ring.gain); tone.start(); chain(this.send.robot, ring, gain(1.5), this.out);
     this.buf = new Float32Array(1024); this.low = this.bass = 1;
   }
   setTrim(v) { glide(this.trim.gain, v); }
@@ -83,10 +96,12 @@ export class Channel {
   setLevel(v) { glide(this.fader.gain, v, 0.006); }
   setFx(name, wet, beatSec) {
     for (const k in this.send) glide(this.send[k].gain, k === name ? wet : 0);
-    glide(this.dry.gain, name === 'crush' ? 1 - wet : 1);
+    glide(this.dry.gain, ['crush', 'sweep', 'robot'].includes(name) ? 1 - wet : 1);
     if (name === 'echo') glide(this.delay.delayTime, Math.min(3.9, beatSec), 0.03);
     if (name === 'flanger') glide(this.lfo.frequency, 1 / Math.max(0.5, beatSec * 8));
+    if (name === 'phaser') glide(this.ph.frequency, 1 / Math.max(0.5, beatSec * 8));
   }
+  sweep(x) { glide(this.wah.frequency, 220 * 32 ** (0.5 - 0.5 * Math.cos(2 * Math.PI * x))); } // เปิดปิดฟิลเตอร์ตามบีต x = รอบ
   level() { return rms(this.meter, this.buf); }
 }
 export function rms(an, buf) {

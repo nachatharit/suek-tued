@@ -20,6 +20,7 @@
     <span><button id="autoDj" class="btn" type="button" title="เล่นและมิกซ์เพลงในคลังให้เอง ไล่จากบนลงล่าง" aria-pressed="false">Auto DJ</button>
     <label class="pick" title="Auto DJ เริ่มมิกซ์ไปเพลงถัดไปเมื่อเพลงนี้เล่นครบเวลา">เพลงละ <select id="each"><option value="60">1 นาที</option><option value="120">2 นาที</option><option value="" selected>เต็มเพลง</option></select></label></span>
     <button class="btn" type="button" popovertarget="mixSet">ตั้งค่ามิกซ์</button>
+    <button id="rec" class="btn" type="button" title="อัดเสียงที่มิกซ์อยู่เก็บเป็นไฟล์">อัดมิกซ์</button>
     <button id="help" class="btn" type="button">คีย์ลัด</button>
   </div>
 </header>
@@ -36,7 +37,7 @@
     <section class="screen" id="screenA" aria-label="จอเด็คซ้าย"></section>
     <div class="info">
       <div class="head" id="headA"></div><div class="head" id="headB"></div>
-      <div class="waves"><canvas id="zoomA" aria-hidden="true"></canvas><canvas id="zoomB" aria-hidden="true"></canvas></div>
+      <div class="waves" title="สีคลื่น: แดง = เบส, เขียว = เสียงกลาง, ฟ้า = เสียงแหลม"><canvas id="zoomA" aria-hidden="true"></canvas><canvas id="zoomB" aria-hidden="true"></canvas></div>
       <div class="foot" id="footA"></div><div class="foot" id="footB"></div>
     </div>
     <section class="screen" id="screenB" aria-label="จอเด็คขวา"></section>
