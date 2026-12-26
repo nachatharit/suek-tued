@@ -1,17 +1,23 @@
 // ครอสเฟดอัตโนมัติ: กดมิกซ์ครั้งเดียว หรือเปิด Auto DJ ให้ไล่เพลงในคลังไปเรื่อยๆ
 export class AutoMix {
-  constructor({ decks, library, getX, setX, say }) { Object.assign(this, { decks, library, getX, setX, say }); this.on = false; this.secs = 12; this.job = null; this.last = null; }
+  constructor({ decks, library, getX, setX, say }) { Object.assign(this, { decks, library, getX, setX, say }); this.on = false; this.secs = 12; this.job = null; this.played = new Set(); }
   other(d) { return d === this.decks.A ? this.decks.B : this.decks.A; }
   live() { const { A, B } = this.decks; if (A.playing && B.playing) return this.getX() <= 0 ? A : B; return A.playing ? A : B.playing ? B : null; }
-  feed(d) {
-    const busy = [this.decks.A, this.decks.B].map((x) => x.track?.key), t = this.library.next(this.last ?? this.other(d).track?.key, busy);
-    if (t) { this.last = t.key; d.load(t); } return !!t;
+  // เพลงถัดไป = เพลงบนสุดของคลังที่ยังไม่ได้เล่นในรอบนี้ (เพลงที่เพิ่งเพิ่มอยู่บนสุด จึงได้เล่นก่อน) ครบทุกเพลงแล้วเริ่มรอบใหม่
+  feed(d, now = this.other(d).track?.key) {
+    const pick = () => this.library.tracks.find((t) => !t.error && t.key !== now && !this.played.has(t.key));
+    let t = pick(); if (!t) { this.played.clear(); t = pick(); }
+    if (t) { this.played.add(t.key); d.load(t); } return !!t;
   }
   toggle(on) {
-    this.on = on; if (!on) return;
-    const live = this.live(), idle = live ? this.other(live) : this.decks.B;
-    if (!live) { const d = this.decks.A; if (!d.track || d.status === 'error') this.feed(d); this.want = d; this.setX(-1); }
-    if (!idle.track || idle.status === 'error') this.feed(idle);
+    this.on = on; this.want = null; if (!on) return;
+    // เก็บไว้เฉพาะเพลงที่กำลังดัง หรือที่ผู้ใช้เลือกใส่เด็คเอง (d.picked) เพลงเดโมที่ใส่รอไว้ตอนเปิดเว็บให้เปลี่ยนเป็นเพลงบนสุดของคลัง
+    const { A, B } = this.decks, live = this.live(), mine = (d) => d.playing || (d.track && d.picked === d.track.key && d.status !== 'error');
+    const first = live ?? (mine(B) && !mine(A) ? B : A), next = this.other(first);
+    this.played = new Set([first, next].filter(mine).map((d) => d.track.key));
+    if (!mine(first)) this.feed(first, mine(next) ? next.track.key : null);
+    if (!mine(next)) this.feed(next);
+    if (!live) { this.want = first; this.setX(first === A ? -1 : 1); }
   }
   mix() {
     if (this.job) return;
@@ -22,6 +28,7 @@ export class AutoMix {
   }
   cancel() { this.job = null; }
   tick() {
+    if (this.on) { const d = this.live(); if (d) this.played.add(d.track.key); }
     if (this.want && this.want.status === 'ready') { this.want.play(true); this.want = null; }
     const j = this.job, t = performance.now() / 1000;
     if (j) {
@@ -38,7 +45,7 @@ export class AutoMix {
       if (!j.to.playing && j.t0 === null) return;
       j.t0 ??= t; const k = Math.min(1, (t - j.t0) / this.secs);
       this.setX(j.x0 + (j.x1 - j.x0) * k, true);
-      if (k >= 1) { this.job = null; j.from.play(false); if (j.auto) { j.to.synced = false; j.to.emit(); } if (this.on) this.feed(j.from); }
+      if (k >= 1) { this.job = null; j.from.play(false); j.from.picked = null; if (j.auto) { j.to.synced = false; j.to.emit(); } if (this.on) this.feed(j.from); }
       return;
     }
     if (!this.on) return;
@@ -46,6 +53,6 @@ export class AutoMix {
     if (live && live.duration && (live.duration - live.pos()) / live.tempo < this.secs + 1) this.mix();
   }
   // เพลงจบก่อนครอสเฟดเสร็จ หรือโหลดไม่ขึ้น
-  ended(d) { if (this.on && !this.job && !this.live()) { const o = this.other(d); if (o.status === 'ready') { this.setX(o === this.decks.A ? -1 : 1, true); o.play(true); this.feed(d); } else { this.want = o; this.setX(o === this.decks.A ? -1 : 1, true); } } }
+  ended(d) { if (this.on && !this.job && !this.live()) { this.want = this.other(d); this.setX(d === this.decks.B ? -1 : 1, true); this.feed(d); } }
   failed(d) { if (this.on && this.job?.to !== d) setTimeout(() => { if (this.on && d.status === 'error') this.feed(d); }, 1200); }
 }

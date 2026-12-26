@@ -145,7 +145,7 @@ function buildMixer() {
 /* ---------- คลังเพลง ---------- */
 function put(track, d) {
   if (!track) return; if (d.playing && d.level * d.xf > 0.3 && !confirmSwap(d, track)) return;
-  if (track.id && !lib.tracks.includes(track)) lib.add([track]); auto.last = track.key; d.load(track);
+  if (track.id && !lib.tracks.includes(track)) lib.add([track]); d.picked = track.key; d.load(track);
 }
 // กันพลาด: เด็คที่กำลังออกเสียงต้องสั่งโหลดซ้ำอีกครั้งภายใน 3 วิ
 let swap = {};

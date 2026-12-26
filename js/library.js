@@ -11,13 +11,14 @@ const STARTER = [
 const yt = (t) => ({ ...t, key: `yt:${t.id}`, thumb: `https://i.ytimg.com/vi/${t.id}/mqdefault.jpg` });
 
 export class Library extends EventTarget {
-  tracks = [...demos, ...(YT ? load('crate', STARTER).map(yt) : [])];
+  // จำลำดับทั้งคลังรวมเพลงเดโม; 'crate' คือแบบเก่าที่ไม่มีเดโมในรายการ
+  tracks = load('lib')?.map((t) => (t.demo ? demos.find((d) => d.key === t.demo) : yt(t))) ?? (load('crate') ? [...load('crate').map(yt), ...demos] : [...demos, ...(YT ? STARTER.map(yt) : [])]);
   results = null;
   get apiKey() { return load('apiKey', ''); }
   set apiKey(v) { save('apiKey', v.trim()); }
   // รวมหลายการเปลี่ยนแปลงเป็นครั้งเดียว (เพลย์ลิสต์ทยอยได้ชื่อทีละเพลง)
   changed() { this.timer ??= setTimeout(() => { this.timer = null; this.flush(); }, 80); }
-  flush() { save('crate', this.tracks.filter((t) => t.id).map(({ id, title, author, dur }) => ({ id, title, author, dur }))); this.dispatchEvent(new Event('change')); }
+  flush() { save('lib', this.tracks.filter((t) => !t.file).map(({ id, title, author, dur, key }) => (id ? { id, title, author, dur } : { demo: key }))); this.dispatchEvent(new Event('change')); }
   find(key) { return this.tracks.find((t) => t.key === key) ?? this.results?.find((t) => t.key === key); }
   add(list) {
     const fresh = list.filter((t) => !this.tracks.some((x) => x.key === t.key));
@@ -48,9 +49,4 @@ export class Library extends EventTarget {
     return added;
   }
   async search(q) { this.results = (await searchYouTube(q, this.apiKey)).map(yt); this.dispatchEvent(new Event('change')); }
-  next(after, busy) {
-    const n = this.tracks.length, from = this.tracks.findIndex((t) => t.key === after);
-    for (let i = 1; i <= n; i++) { const t = this.tracks[(from + i) % n]; if (!t.error && !busy.includes(t.key)) return t; }
-    return null;
-  }
 }
