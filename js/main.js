@@ -1,9 +1,9 @@
-import { setMaster, masterMeter, rms, ctx } from './engine.js';
+import { setMaster, masterMeter, rms, ctx, outLatency } from './engine.js';
 import { Deck, syncTo } from './deck.js';
 import { Library } from './library.js';
 import { Listener } from './listen.js';
-import { AutoMix } from './automix.js';
-import { pads, presets, rows, sampleBus, DrumMachine } from './sampler.js';
+import { AutoMix, STYLES } from './automix.js';
+import { pads, presets, rows, sampleBus, DrumMachine, lift } from './sampler.js';
 import { parseYouTube } from './youtube.js';
 import { $, h, knob, digits, mmss, toast, icon } from './ui.js';
 import { zoom, overview, spectrum } from './draw.js';
@@ -43,7 +43,7 @@ function buildDeck(id) {
   u.spec = h('canvas', { class: 'spec' }); u.msg = h('div', { class: 'msg' }); screen.append(video, u.spec, u.msg);
   head.append(h('b', { class: 'side' }, NAME[id]), h('div', { class: 'name' }, u.title, u.by), h('div', { class: 'tempo' }, u.bpm, h('small', {}, 'BPM')));
   const grid = (l, f, t) => B(l, () => { if (d.bpm) f(); else toast('ยังไม่มี BPM เคาะ TAP ตามจังหวะก่อน'); }, '', t);
-  foot.append(u.over, h('div', { class: 'times' }, u.el, h('div', { class: 'row seg grid' }, grid('÷2', () => d.setGrid(d.bpm / 2), 'BPM หาร 2'), grid('×2', () => d.setGrid(d.bpm * 2), 'BPM คูณ 2'), grid('−.1', () => d.setGrid(+(d.bpm - 0.1).toFixed(2)), 'ลด BPM 0.1'), grid('+.1', () => d.setGrid(+(d.bpm + 0.1).toFixed(2)), 'เพิ่ม BPM 0.1'), grid('◂', () => d.setGrid(d.bpm, d.offset - 0.01), 'เลื่อนเส้นบีตไปซ้าย 10ms'), grid('▸', () => d.setGrid(d.bpm, d.offset + 0.01), 'เลื่อนเส้นบีตไปขวา 10ms'), grid('⇄', () => d.setGrid(d.bpm, d.offset + d.beat / 2), 'สลับครึ่งบีต: ใช้เมื่อเส้นบีตลงสวนจังหวะ')), u.rem));
+  foot.append(u.over, h('div', { class: 'times' }, u.el, h('div', { class: 'row seg grid' }, grid('÷2', () => d.setGrid(d.bpm / 2), 'BPM หาร 2'), grid('×2', () => d.setGrid(d.bpm * 2), 'BPM คูณ 2'), grid('−.1', () => d.setGrid(+(d.bpm - 0.1).toFixed(2)), 'ลด BPM 0.1'), grid('+.1', () => d.setGrid(+(d.bpm + 0.1).toFixed(2)), 'เพิ่ม BPM 0.1'), grid('◂', () => d.setGrid(d.bpm, d.offset - 0.01), 'เลื่อนเส้นบีตไปซ้าย 10ms'), grid('▸', () => d.setGrid(d.bpm, d.offset + 0.01), 'เลื่อนเส้นบีตไปขวา 10ms'), grid('⇄', () => d.setGrid(d.bpm, d.offset + d.beat / 2), 'สลับครึ่งบีต: ใช้เมื่อเส้นบีตลงสวนจังหวะ'), grid('1▸', () => d.setGrid(d.bpm, d.offset + d.beat), 'เลื่อนต้นห้องไป 1 บีต: ใช้เมื่อเส้นยาวไม่ตรงบีตแรกของห้อง')), u.rem));
   // แผงบน: ความเร็ว ซิงก์ ลูป กระโดด
   const tempo = () => { d.synced = false; d.setTempo(1 + u.tempo.value / 1000 * d.range); d.applyFx(); paint(d); }, reset = () => { u.tempo.value = 0; tempo(); };
   u.tempo = h('input', { type: 'range', class: 'hz cap', min: -1000, max: 1000, value: 0, 'aria-label': `ความเร็วเด็ค${NAME[id]}`, id: `tempo${id}`, oninput: tempo, ondblclick: reset });
@@ -54,6 +54,7 @@ function buildDeck(id) {
   u.q = led('Q', () => { d.quantize = !d.quantize; paint(d); }, 'white', 'Quantize: คิวและการกระโดดเกาะบีตเสมอ');
   const size = (k) => { u.size = Math.max(0.25, Math.min(32, u.size * k)); if (d.loop.on) d.setLoop(u.size); paint(d); };
   u.loop = B('', () => loop(d, u.size), 'y', 'เปิด/ปิดลูป'); u.brake = B('BRAKE', () => d.brake(), 'r', 'แผ่นค่อยๆ หยุด'); u.spin = B('SPINBACK', () => d.spin(), 'r', 'หมุนแผ่นย้อน');
+  u.start = B('จุดเริ่ม', () => { if (!d.track) return toast(`ใส่เพลงในเด็ค${NAME[id]}ก่อน`); d.setStart(); toast(d.start ? `จำไว้แล้ว เพลงนี้จะเริ่มที่ ${mmss(d.start)} ทุกครั้ง` : 'ลบจุดเริ่มแล้ว เพลงนี้จะเริ่มจากต้นเพลง'); }, 'g');
   // แผ่นและปุ่มรอบแผ่น
   u.jbpm = h('output', { class: 'digits' }); u.jrem = h('output', { class: 'digits' });
   u.art = h('div', { class: 'art' }); u.plate = h('div', { class: 'plate' }); u.plate.innerHTML = RING; u.hand = h('div', { class: 'hand' }, h('i'));
@@ -65,7 +66,7 @@ function buildDeck(id) {
     h('div', { class: 'panel' },
       h('div', { class: 'slot' }, u.tempo),
       h('div', { class: 'keys' }, u.range, B('RESET', reset, 'flat', 'กลับไปความเร็วเดิมของเพลง'), h('span', { class: 'gap' }), u.auto, u.tap, u.sync, u.q),
-      h('div', { class: 'keys' }, u.loop, B('½X', () => size(0.5), 'y', 'ลูปสั้นลงครึ่งหนึ่ง'), B('2X', () => size(2), 'y', 'ลูปยาวขึ้นเท่าตัว'), h('span', { class: 'gap' }), u.brake, u.spin),
+      h('div', { class: 'keys' }, u.loop, B('½X', () => size(0.5), 'y', 'ลูปสั้นลงครึ่งหนึ่ง'), B('2X', () => size(2), 'y', 'ลูปยาวขึ้นเท่าตัว'), u.start, h('span', { class: 'gap' }), u.brake, u.spin),
       h('div', { class: 'keys jump' }, h('span', { class: 'lab' }, 'BEAT JUMP'), [[-16, '−16'], [-4, '−4'], [-1, '−1'], [1, '+1'], [4, '+4'], [16, '+16']].map(([n, l]) => B(l, () => d.jump(n), 'bl', `ข้าม ${l} บีต`)))),
     h('div', { class: 'well' }, u.jog, h('div', { class: 'tr' }, u.cue), h('div', { class: 'bend' }, h('span', { class: 'lab' }, 'PITCH BEND'), h('div', {}, nudge(-1, '−'), nudge(1, '+'))), h('div', { class: 'br' }, u.play)),
   );
@@ -136,6 +137,7 @@ function paint(d) {
     b.firstChild.textContent = x; b.lastChild.textContent = y; b.classList.toggle('lit', lit); b.classList.toggle('word', m === 'smp'); b.setAttribute('aria-label', name); b.title = m === 'cue' ? 'ว่าง: ตั้งจุด / ตั้งแล้ว: กระโดดไป / Shift+คลิก: ลบ' : name;
   });
   [...u.fx.children].forEach((b) => { on(b, d.fx.on && b.value === d.fx.name); b.disabled = yt && b.value !== 'gate'; b.title = b.disabled ? 'YouTube ไม่เปิดเสียงให้แต่ง ใช้ได้กับไฟล์เพลง' : ''; });
+  on(u.start, d.start); u.start.title = d.start ? `เริ่มที่ ${mmss(d.start)} กดเพื่อลบ` : 'ให้เพลงนี้เริ่มจากตรงนี้ทุกครั้ง เช่น ท่อนฮุค (Auto DJ ก็เข้าตรงนี้)';
   on(u.paddle, d.fx.on); u.spin.disabled = yt; u.range.textContent = `TEMPO ±${d.range * 100}`;
   u.tempo.value = Math.max(-1000, Math.min(1000, (d.tempo - 1) / d.range * 1000));
   ui.strip?.[d.id]?.classList.toggle('noeq', yt); ui.strip?.[d.id]?.querySelectorAll('.knob:not(:first-child) .dial').forEach((k) => { k.tabIndex = yt ? -1 : 0; k.setAttribute('aria-disabled', yt); });
@@ -153,11 +155,12 @@ const strip = (id) => {
 const vu = () => h('div', { class: 'vu' }, h('i'));
 let beat = 1;
 function oled() {
-  if (!ui.oled) return; const { A, B } = decks, f = (d) => (d.fx.on ? FX.find(([k]) => k === d.fx.name)[1] : 'ปิด');
-  ui.oled.replaceChildren(h('b', {}, `FX ${BEATS[beat][1]} บีต`), h('span', {}, `ซ้าย ${f(A)}`), h('span', {}, `ขวา ${f(B)}`));
+  if (!ui.oled) return; const { A, B } = decks, f = (d) => (d.fx.on ? FX.find(([k]) => k === d.fx.name)[1] : 'ปิด'), s = [auto.status() || `FX ${BEATS[beat][1]} บีต`, f(A), f(B)];
+  if (ui.said === s.join()) return; ui.said = s.join();
+  ui.oled.replaceChildren(h('b', {}, s[0]), h('span', {}, `ซ้าย ${f(A)}`), h('span', {}, `ขวา ${f(B)}`));
 }
 function fxBeat(k) { beat = Math.max(0, Math.min(BEATS.length - 1, beat + k)); for (const d of [decks.A, decks.B]) { d.fx.beats = BEATS[beat][0]; d.applyFx(); } oled(); }
-function setX(v, fromAuto) { xfade = Math.max(-1, Math.min(1, v)); if (!fromAuto) auto.cancel(); ui.x.value = xfade * 1000; applyX(); }
+function setX(v, fromAuto) { xfade = Math.max(-1, Math.min(1, v)); if (!fromAuto && auto.job) auto.cancel(); ui.x.value = xfade * 1000; applyX(); }
 function applyX() {
   const k = (xfade + 1) / 2;
   if (sharp) { decks.A.xf = Math.min(1, (1 - k) / 0.08); decks.B.xf = Math.min(1, k / 0.08); }
@@ -165,7 +168,7 @@ function applyX() {
 }
 function buildMixer() {
   const { A, B } = ui, small = (l, f, cls, title) => h('button', { type: 'button', class: cls, onclick: f, title }, l);
-  ui.strip = { A: strip('A'), B: strip('B') }; ui.oled = h('div', { class: 'oled', role: 'status' });
+  ui.strip = { A: strip('A'), B: strip('B') }; ui.oled = h('div', { class: 'oled' });
   const master = knob({ label: 'MASTER', min: 0, max: 1, value: masterVol, id: 'master', on: (v) => { masterVol = v; setMaster(v); decks.A.masterVol = decks.B.masterVol = v; } });
   const smp = knob({ label: 'SAMPLER', min: 0, max: 1, value: sampleBus.gain.value, id: 'smpVol', on: (v) => { sampleBus.gain.value = v; } });
   const depth = knob({ label: 'DEPTH', min: 0, max: 1, value: 0.5, id: 'depth', on: (v) => { for (const d of [decks.A, decks.B]) { d.fx.wet = v; d.applyFx(); } } });
@@ -263,13 +266,20 @@ function buildDrums() {
 /* ---------- เริ่มเครื่อง ---------- */
 buildDeck('A'); buildDeck('B');
 ear = new Listener({ decks, drums, say: toast, name: NAME });
-const auto = new AutoMix({ decks, library: lib, getX: () => xfade, setX, say: toast });
+const auto = new AutoMix({ decks, library: lib, getX: () => xfade, setX, say: toast, bpm: (t) => meta.get(t.key).bpm, lift: (wait, beat, beats) => lift(ctx.currentTime + Math.max(0.01, wait - outLatency()), beat, beats) });
 buildMixer(); buildDrums(); applyX(); drawLib(); paint(decks.A); paint(decks.B);
 const bulbs = Array.from({ length: 16 }, () => h('i')); $('#bulbs').append(...bulbs);
 $('#mix').addEventListener('click', () => auto.mix());
-$('#mixSecs').addEventListener('change', (e) => { auto.secs = +e.target.value; });
-$('#each').addEventListener('change', (e) => { auto.each = +e.target.value || Infinity; });
-$('#autoDj').addEventListener('click', (e) => { auto.toggle(!auto.on); on(e.currentTarget, auto.on); });
+$('#mixStyle').append(h('option', { value: 'auto' }, 'ให้เว็บเลือก'), ...Object.entries(STYLES).map(([k, l]) => h('option', { value: k }, k === 'echo' ? `${l} (ไฟล์เพลง)` : l)));
+const setting = load('mix', {});
+for (const [id, use] of [['each', (v) => { auto.each = +v || Infinity; }], ['mixSecs', (v) => { auto.secs = +v; }], ['mixStyle', (v) => { auto.style = v; }], ['mixLift', (v) => { auto.lift = !!v; }], ['mixFlow', (v) => { auto.flow = !!v; }]]) {
+  const el = $(`#${id}`); if (id in setting) el.value = setting[id]; use(el.value);
+  el.addEventListener('change', () => { setting[id] = el.value; save('mix', setting); use(el.value); });
+}
+$('#autoDj').addEventListener('click', (e) => {
+  auto.toggle(!auto.on); on(e.currentTarget, auto.on);
+  if (auto.on && !ear.live && lib.tracks.some((t) => t.id && !meta.get(t.key).bpm)) toast('อยากให้มิกซ์ตรงจังหวะ: กด AUTO ที่เด็ค YouTube หนึ่งครั้งแล้วอนุญาต เว็บจะฟังหา BPM ให้ทุกเพลงเอง');
+});
 $('#help').addEventListener('click', () => $('#keys').showModal());
 
 // เปิดมาแล้วกดเล่นได้เลย
@@ -287,7 +297,7 @@ let lastStep = -1;
   for (const d of [decks.A, decks.B]) {
     const u = ui[d.id], pos = d.pos(), dur = d.duration;
     digits(u.bpm, d.bpm ? (d.bpm * d.tempo).toFixed(1) : '--.-'); digits(u.el, mmss(pos)); digits(u.rem, `-${mmss((dur - pos) / d.tempo)}`); digits(u.pct, `${d.tempo >= 1 ? '+' : '−'}${Math.abs((d.tempo - 1) * 100).toFixed(1)}%`); digits(u.jbpm, d.bpm ? (d.bpm * d.tempo).toFixed(1) : '--.-'); digits(u.jrem, `-${mmss((dur - pos) / d.tempo)}`);
-    if (d.synced && u._t !== d.tempo) { u._t = d.tempo; u.tempo.value = Math.max(-1000, Math.min(1000, (d.tempo - 1) / d.range * 1000)); }
+    if (u._t !== d.tempo) { u._t = d.tempo; u.tempo.value = Math.max(-1000, Math.min(1000, (d.tempo - 1) / d.range * 1000)); }
     u.plate.style.transform = u.hand.style.transform = `rotate(${(pos / 1.8 * 360) % 360}deg)`;
     zoom($(`#zoom${d.id}`), d, d.id === 'A'); overview(u.over, d); if (d.kind === 'file') spectrum(u.spec, d);
     u.meter.style.transform = `scaleY(${1 - (d.kind === 'yt' ? (d.playing ? Math.min(1, d.trim * d.level * d.xf) * 0.8 : 0) : db(d.channel.level()))})`;
@@ -296,7 +306,7 @@ let lastStep = -1;
   const l = leader(), n = l?.bpm ? ((Math.floor(l.beatAt()) % 16) + 16) % 16 : drums.on ? drums.step : -1;
   bulbs.forEach((b, i) => { b.className = i === n ? 'now' : n >= 0 && i < n ? 'lit' : ''; });
   const st = drums.on ? drums.step : -1; if (st !== lastStep) { cells.forEach((r) => { r[lastStep]?.classList.remove('now'); r[st]?.classList.add('now'); }); lastStep = st; }
-  $('#drumSrc').textContent = l?.bpm ? `เกาะจังหวะเด็ค${NAME[l.id]}` : 'ใช้ BPM ของตัวเอง'; $('#mix').classList.toggle('busy', !!auto.job); ui.mix.classList.toggle('on', !!auto.job);
+  $('#drumSrc').textContent = l?.bpm ? `เกาะจังหวะเด็ค${NAME[l.id]}` : 'ใช้ BPM ของตัวเอง'; $('#mix').classList.toggle('busy', !!auto.job); ui.mix.classList.toggle('on', !!auto.job); oled();
   requestAnimationFrame(frame);
 })();
 

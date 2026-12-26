@@ -69,10 +69,11 @@ export class Channel {
     this.lfo = ctx.createOscillator(); this.lfo.frequency.value = 0.25; chain(this.lfo, gain(0.0032)).connect(fl.delayTime); this.lfo.start();
     const sh = ctx.createWaveShaper(); sh.curve = crushCurve;
     chain(this.send.crush, sh, biquad('lowpass', 7000, 0), gain(0.8), this.out);
-    this.buf = new Float32Array(1024);
+    this.buf = new Float32Array(1024); this.low = this.bass = 1;
   }
   setTrim(v) { glide(this.trim.gain, v); }
-  setEq(band, v) { glide(this.eq[band].gain, v < 0 ? (1 + v) ** 2 : 1 + v); }
+  setEq(band, v) { const g = v < 0 ? (1 + v) ** 2 : 1 + v; if (band === 'low') this.low = g; glide(this.eq[band].gain, band === 'low' ? g * this.bass : g); }
+  setBass(k) { if (k !== this.bass) { this.bass = k; glide(this.eq.low.gain, this.low * k, 0.08); } } // ตัวมิกซ์อัตโนมัติสลับเบส โดยไม่ไปขยับปุ่ม LOW ของผู้ใช้
   setFilter(v) {
     const ny = ctx.sampleRate / 2, a = Math.abs(v), on = a > 0.03;
     glide(this.lp.frequency, on && v < 0 ? 18000 * (90 / 18000) ** a : ny);

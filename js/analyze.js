@@ -51,7 +51,8 @@ function foldPeak(env, period) {
 export function phases(x, sr, bpm) { const { lo, hi } = onsets(levels(x, sr)), p = FR * 60 / bpm; return { lo: foldPeak(lo, p), hi: foldPeak(hi, p) }; }
 
 // rate = ความเร็วที่เพลงกำลังเล่น: คืน BPM ของตัวเพลง ส่วน offset เป็นวินาทีของเสียงที่ส่งเข้ามา
-export const tempo = (x, sr, o) => tempoOf(levels(x, sr), o);
+// down = จำนวนบีตจาก offset ถึงบีตแรกของท่อน (null = ไม่แน่ใจ)
+export function tempo(x, sr, o = {}) { const l = levels(x, sr), r = tempoOf(l, o); if (r) r.down = downbeat(l, r.bpm * (o.rate ?? 1), r.offset); return r; }
 export function tempoOf(level, { rate = 1, snap = 0.06 } = {}) {
   const { env, lo, hi } = onsets(level), n = env.length;
   if (n < FR * 6) return null;
@@ -89,6 +90,28 @@ export function tempoOf(level, { rate = 1, snap = 0.06 } = {}) {
   // วางเส้นบีต: ใช้พลังงานจริงให้เสียงที่ลงหนักสุดชนะ และให้กระเดื่องสำคัญกว่าแฮท ไม่งั้นจะไปเกาะเสียงสวนจังหวะ
   const period = FR * 60 / bpm, k = foldPeak(lo.map((v, i) => 3 * v * v + hi[i] * hi[i]), period).at;
   return { bpm: fixed, exact: song, offset: k * 60 / bpm, confidence: Math.min(1, near(period) / e0) };
+}
+
+// หาบีตแรกของห้อง/ท่อน จากจุดที่เพลงเปลี่ยนท่อน (กลองเข้า เบสหาย ดรอป) ซึ่งแทบทุกเพลงลงตรงต้นห้องเสมอ
+// คืนจำนวนบีตที่ต้องเลื่อนจาก offset (0-15.5) ลงท้าย .5 = เส้นบีตเดิมไปเกาะเสียงสวนจังหวะ, null = หลักฐานไม่พอ
+export function downbeat({ lo, hi }, bpm, offset) {
+  const q = FR * 15 / bpm, o = offset * FR - q / 2, n = Math.floor((lo.length - o) / q), w = 16; if (n < 3 * w) return null; // ช่องละ 1/4 บีต เทียบ 1 ห้องก่อนกับหลัง
+  const nov = new Float32Array(n + 1);
+  for (const v of [lo, hi]) {
+    const e = new Float64Array(n); let mean = 0;
+    for (let k = 0; k < n; k++) { const a = Math.max(0, Math.round(o + k * q)), b = Math.round(o + (k + 1) * q); for (let i = a; i < b; i++) e[k] += v[i] ** 2 / (b - a); mean += e[k] / n; }
+    const L = new Float64Array(n + 1); e.forEach((x, k) => { L[k + 1] = L[k] + 10 * Math.log10(x + mean * 0.01 + 1e-12); });
+    for (let k = w; k <= n - w; k++) nov[k] += Math.abs(L[k + w] - 2 * L[k] + L[k - w]) / w;
+  }
+  const bin = new Float32Array(32), put = (h, v) => { bin[((h % 32) + 32) % 32] += v; }; let top = 0;
+  for (let k = w; k <= n - w; k++) {
+    let peak = nov[k] > 1.5; for (let j = Math.max(0, k - 8); peak && j <= Math.min(n, k + 8); j++) if (nov[j] > nov[k] || (nov[j] === nov[k] && j < k)) peak = false;
+    if (!peak) continue; const v = nov[k] / 2; top = Math.max(top, nov[k]); put(Math.floor(k / 2), v); put(Math.ceil(k / 2), v);
+  }
+  const bar = Array.from({ length: 8 }, (_, h) => bin[h] + bin[h + 8] + bin[h + 16] + bin[h + 24]), all = bar.reduce((a, b) => a + b, 0), half = (bar[1] + bar[3] + bar[5] + bar[7]) / all;
+  const best = [0, 1, 2, 3, 4, 5, 6, 7].filter((h) => h % 2 === (half > 0.6 ? 1 : 0)).reduce((a, b) => (bar[b] > bar[a] ? b : a));
+  if (top < 5 || bar[best] < 0.3 * all) return null;
+  return [best, best + 8, best + 16, best + 24].reduce((a, b) => (bin[b] > bin[a] ? b : a)) / 2;
 }
 
 // เส้นตรงที่ฟิตกับการเคาะ: คืน BPM กับจุดเริ่มบีตในเวลาเพลง

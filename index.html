@@ -17,12 +17,20 @@
   <div class="bulbs" id="bulbs" aria-hidden="true"></div>
   <div class="auto">
     <button id="mix" class="btn gold" type="button">มิกซ์ไปอีกฝั่ง</button>
-    <label class="pick">นาน <select id="mixSecs"><option value="4">4 วิ</option><option value="8">8 วิ</option><option value="12" selected>12 วิ</option><option value="20">20 วิ</option><option value="30">30 วิ</option></select></label>
     <span><button id="autoDj" class="btn" type="button" title="เล่นและมิกซ์เพลงในคลังให้เอง ไล่จากบนลงล่าง" aria-pressed="false">Auto DJ</button>
     <label class="pick" title="Auto DJ เริ่มมิกซ์ไปเพลงถัดไปเมื่อเพลงนี้เล่นครบเวลา">เพลงละ <select id="each"><option value="60">1 นาที</option><option value="120">2 นาที</option><option value="" selected>เต็มเพลง</option></select></label></span>
+    <button class="btn" type="button" popovertarget="mixSet">ตั้งค่ามิกซ์</button>
     <button id="help" class="btn" type="button">คีย์ลัด</button>
   </div>
 </header>
+<div id="mixSet" popover>
+  <h2>ตั้งค่ามิกซ์</h2>
+  <label>เปลี่ยนเพลงแบบ <select id="mixStyle"></select></label>
+  <label>เฟดนาน <select id="mixSecs"><option value="4">4 วิ</option><option value="8">8 วิ</option><option value="12" selected>12 วิ</option><option value="20">20 วิ</option><option value="30">30 วิ</option></select></label>
+  <label>เสียงส่งก่อนเปลี่ยนเพลง <select id="mixLift"><option value="1" selected>เปิด</option><option value="">ปิด</option></select></label>
+  <label>ลำดับเพลง Auto DJ <select id="mixFlow"><option value="" selected>ตามคลัง บนลงล่าง</option><option value="1">ให้ความเร็วไหลต่อกัน</option></select></label>
+  <p>จังหวะจะตรงกันเมื่อเว็บรู้ BPM ของทั้งสองเพลง<span class="ytOnly"> เพลง YouTube ให้กด AUTO ที่เด็คหนึ่งครั้ง แล้วเว็บจะฟังเพลงถัดๆ ไปให้เอง</span></p>
+</div>
 <main>
   <div class="desk">
     <section class="screen" id="screenA" aria-label="จอเด็คซ้าย"></section>

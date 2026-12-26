@@ -52,10 +52,11 @@ export class Deck extends EventTarget {
     this.id = id; this.channel = new Channel(); this.track = null; this.src = null; this.status = 'empty';
     this.cues = Array(8).fill(null); this.cue = 0; this.loop = { on: false, in: 0, out: 0, beats: 0 };
     this.tempo = 1; this.range = 0.08; this.bpm = 0; this.offset = 0; this.synced = false; this.phase = 0; this.quantize = true;
-    this.trim = 1; this.level = 1; this.xf = 1; this.fx = { name: 'echo', wet: 0.5, beats: 0.5, on: false }; this.fade = 1; this.taps = [];
+    this.trim = 1; this.level = 1; this.xf = 1; this.fx = { name: 'echo', wet: 0.5, beats: 0.5, on: false }; this.fade = 1; this.taps = []; this.start = 0;
+    this.lock = 1; // ซิงก์ให้ตรงทุกกี่บีต: 1 = ตรงบีต, 4 = ตรงต้นห้อง (ใช้ตอนมิกซ์อัตโนมัติ)
     const on = {
       change: () => this.emit(), ended: () => { this.emit(); this.dispatchEvent(new Event('ended')); },
-      ready: (d) => { Object.assign(this.track, { title: d.title || this.track.title, author: d.author || this.track.author, dur: d.dur }); this.status = 'ready'; this.emit(); this.dispatchEvent(new Event('ready')); },
+      ready: (d) => { Object.assign(this.track, { title: d.title || this.track.title, author: d.author || this.track.author, dur: d.dur }); this.toStart(); },
       error: (msg) => { this.fail(msg); },
     };
     this.yt = new YouTubeSource(videoHost, on); this.file = new FileSource(this.channel.trim, on);
@@ -75,17 +76,17 @@ export class Deck extends EventTarget {
     this.src?.unload();
     Object.assign(this, { track, status: 'loading', error: '', cue: 0, taps: [], synced: false, phase: 0, tempo: 1, fade: 1, hint: '', heard: 0 });
     this.loop = { on: false, in: 0, out: 0, beats: 0 }; this.slip = null; this.fx.on = false; this.applyFx();
-    const m = meta.get(track.key); this.bpm = m.bpm ?? 0; this.offset = m.offset ?? 0; this.cues = m.cues ?? Array(8).fill(null);
+    const m = meta.get(track.key); this.bpm = m.bpm ?? 0; this.offset = m.offset ?? 0; this.cues = m.cues ?? Array(8).fill(null); this.start = m.start ?? 0; this.lock = 1; this.channel.setBass(1);
     this.src = track.id ? this.yt : this.file; delete track.error; this.emit();
     try {
       if (track.id) { await this.yt.load(track.id); this.yt.setRate(1); return; }
       const pending = await this.file.load(track); if (this.token !== token) return;
       this.file.rate = null; this.file.setRate(1); track.dur = this.file.duration;
-      this.status = 'ready'; this.emit(); this.dispatchEvent(new Event('ready'));
+      this.toStart();
       const info = await pending; if (!info) return;
       track.peaks = info.peaks;
       if (info.tempo && !meta.get(track.key).bpm) {
-        const grid = { bpm: info.tempo.bpm, offset: info.tempo.offset }; meta.set(track.key, grid);
+        const { bpm, offset, down } = info.tempo, grid = { bpm, offset: offset + (down ?? 0) * 60 / bpm }; meta.set(track.key, grid);
         if (this.token === token) Object.assign(this, grid);
       }
       if (this.token === token) this.emit();
@@ -96,6 +97,13 @@ export class Deck extends EventTarget {
   play(on = !this.playing) {
     if (!this.src || this.status === 'error') return;
     this.fade = 1; this.braking = null; this.yt.braking = false; this.aligned = 0; this.src.play(on); this.emit();
+  }
+  // โหลดเสร็จ: ไปรอที่จุดเริ่มที่ผู้ใช้ตั้งไว้ (ถ้ามี)
+  toStart() { this.status = 'ready'; if (this.start) { this.cue = this.start; this.seek(this.start); } this.emit(); this.dispatchEvent(new Event('ready')); }
+  setStart() {
+    if (!this.src) return; const p = this.pos(), bar = 4 * this.beat;
+    this.start = this.start ? 0 : bar && this.quantize ? Math.max(0, this.offset + Math.round((p - this.offset) / bar) * bar) : p;
+    meta.set(this.track.key, { start: this.start }); this.emit();
   }
   seek(t) { if (this.src) this.src.seek(Math.max(0, Math.min(t, this.duration - 0.05))); }
   // กระโดดแบบไม่หลุดจังหวะ: ปัดระยะทางให้เป็นจำนวนบีตเต็ม
@@ -152,6 +160,7 @@ export class Deck extends EventTarget {
   save() { if (this.track) meta.set(this.track.key, { bpm: this.bpm, offset: this.offset, cues: this.cues }); }
   nudge(dir) { if (this.synced && this.beat) this.phase += dir * 0.01 / this.beat; else this.src?.shift(dir * 0.01); }
 
+  bass(k) { this.channel.setBass(k); }
   brake() { if (!this.playing) return; if (this.kind === 'file') this.file.send({ t: 'brake' }); else { this.braking = { t: performance.now(), rate: this.tempo }; this.yt.braking = true; } }
   spin() { if (this.playing && this.kind === 'file') this.file.send({ t: 'spin' }); }
   applyFx() {
@@ -187,7 +196,7 @@ export function syncTo(s, m) {
   let rate = tempo; s.drift = null;
   if (m.playing && s.playing && !s.scratching) {
     s.aligned ||= performance.now();
-    let e = m.beatAt() * mult - s.beatAt() + s.phase; e -= Math.round(e); const sec = e * s.beat; s.drift = sec;
+    let e = m.beatAt() * mult - s.beatAt() + s.phase; e -= Math.round(e / s.lock) * s.lock; const sec = e * s.beat; s.drift = sec;
     if (performance.now() - s.aligned > (s.kind === 'yt' ? 500 : 60)) {
       if (s.kind === 'file') { if (Math.abs(sec) > 0.06) s.src.seek(s.src.raw() + sec); else if (Math.abs(sec) > 0.002) rate *= 1 + Math.max(-0.02, Math.min(0.02, sec * 1.5)); }
       else if (Math.abs(sec) > 0.18) { s.src.seek(s.pos() + sec); s.aligned = performance.now(); } else if (Math.abs(sec) > 0.002) s.src.shift(sec);

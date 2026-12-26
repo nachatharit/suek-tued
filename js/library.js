@@ -25,6 +25,7 @@ export class Library extends EventTarget {
     if (fresh.length) { this.tracks.unshift(...fresh); this.changed(); }
     return list.map((t) => this.find(t.key));
   }
+  own(t) { return !t.render && !STARTER.some((s) => s.id === t.id); } // เพลงที่ผู้ใช้เพิ่มเอง ไม่ใช่เดโม/ตัวอย่าง
   clear() { this.tracks = [...demos]; this.changed(); }
   remove(key) { this.tracks = this.tracks.filter((t) => t.key !== key); this.changed(); }
   move(key, before) {

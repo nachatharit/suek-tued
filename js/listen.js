@@ -81,8 +81,11 @@ export class Listener {
     const g = await runJob({ kind: 'tempo', x, sr, rate: r.tempo, snap: Math.max(0.08, Math.min(0.4, 5 / secs)) }); if (this.rec !== r || !g.tempo) return;
     // เวลาในเสียงที่จับได้ -> ตำแหน่งในเพลง ชดเชยความหน่วงของการจับเสียง
     const base = r.log.map(([t, p]) => p - r.tempo * t).sort((a, b) => a - b)[r.log.length >> 1];
-    const at = r.t0 + from / sr + g.tempo.offset - r.delay + outLatency(), beat = 60 / g.tempo.bpm;
-    const offset = (((base + r.tempo * at) % beat) + beat) % beat, T = r.tries; T.push(g.tempo.exact); r.info = { ...g.tempo, offset, delay: r.delay, secs };
+    const at = r.t0 + from / sr + g.tempo.offset - r.delay + outLatency(), beat = 60 / g.tempo.bpm, p = base + r.tempo * at;
+    const mod = (x, m) => ((x % m) + m) % m, T = r.tries, down = g.tempo.down;
+    // รู้บีตแรกของท่อนแล้วจำไว้ รอบหลังที่ไม่แน่ใจให้ปรับแค่เศษ ไม่ย้ายห้อง
+    if (down != null) r.bar = mod(p + down * beat, 16 * beat); else if (r.bar != null) { const e = (p - r.bar) / (beat / 2); r.bar += (e - Math.round(e)) * beat / 2; }
+    const offset = r.bar ?? mod(p, beat); T.push(g.tempo.exact); r.info = { ...g.tempo, offset, delay: r.delay, secs };
     // ค่าใกล้กันสองครั้ง = ใช้คร่าวๆ ได้, นิ่งสามครั้ง = ยืนยัน แล้วฟังเงียบๆ ต่อเพื่อเก็บทศนิยม (ช่วงอินโทรมักเดาเพี้ยนได้ถึง 1%)
     const spread = (n) => { const v = T.slice(-n); return v.length < n ? 1 : Math.max(...v) / Math.min(...v) - 1; };
     if (r.done ? Math.abs(g.tempo.exact / r.done - 1) > 0.012 : spread(2) > 0.004) return; // ยืนยันแล้วห้ามพลิกไปค่าอื่น

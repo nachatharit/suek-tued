@@ -37,10 +37,13 @@ export function zoom(cv, d, up) {
       }
     } else if (!pk) say(hint || (d.kind === 'file' ? 'กำลังหา BPM…' : 'ยังไม่รู้จังหวะ กด AUTO ให้เว็บฟังหา BPM เอง หรือเคาะ TAP 8 ครั้งขึ้นไป'));
     if (d.bpm && hint) say(hint);
+    if (d.start && d.start > t0 && d.start < t1) mark(g, X(d.start), h);
     d.cues.forEach((t, i) => { if (t != null && t > t0 && t < t1) flag(g, X(t), up ? 0 : h - 16, i + 1, h); });
   } else if (hint) say(hint); // เพลงใหม่ที่ยังไม่รู้ความยาว โฆษณาขึ้นก่อนเสมอ
   if (!said) { g.fillStyle = HEAD; g.fillRect(w / 2 - 1, 0, 2, h); }
 }
+// จุดเริ่มเพลง: สามเหลี่ยมเขียวชี้ไปทางขวา
+function mark(g, x, h) { g.fillStyle = '#3ddc6e'; g.fillRect(x, 0, 1.5, h); g.beginPath(); g.moveTo(x, h / 2 - 7); g.lineTo(x + 11, h / 2); g.lineTo(x, h / 2 + 7); g.fill(); }
 function flag(g, x, y, n, h) { g.fillStyle = PAD[n - 1]; g.fillRect(x, 0, 1.5, h); g.fillRect(x, y, 15, 16); g.fillStyle = '#0d0b0e'; g.font = FONT; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(n, x + 7.5, y + 9); }
 
 export function overview(cv, d) {
@@ -55,6 +58,7 @@ export function overview(cv, d) {
   if (pk) { g.fillStyle = 'rgba(13,11,14,.62)'; g.fillRect(0, 0, x, h); }
   else { g.fillStyle = c[1]; g.fillRect(0, h - 10, x, 10); g.fillStyle = 'rgba(255,255,255,.35)'; for (let m = 60; m < dur; m += 60) g.fillRect(m / dur * w, h - 14, 1, 14); }
   if (d.loop.on) { g.fillStyle = 'rgba(255,198,26,.55)'; g.fillRect(d.loop.in / dur * w, 0, Math.max(2, (d.loop.out - d.loop.in) / dur * w), h); }
+  if (d.start) mark(g, d.start / dur * w, h);
   d.cues.forEach((t, i) => { if (t != null) flag(g, t / dur * w, 0, i + 1, h); });
   g.fillStyle = HEAD; g.fillRect(x - 1, 0, 2, h);
 }
